@@ -13,9 +13,11 @@ from tinydb import Query, TinyDB
 from .config import (
     DEFAULT_IMAGE_GENERATOR,
     DEFAULT_REPRODUCE_REFERENCE_MODE,
+    DEFAULT_REPRODUCE_VIDEO_PROVIDER,
     DEFAULT_REPRODUCE_SEGMENTATION,
     DEFAULT_SORA_RESOLUTION,
     VIDEO_REPRODUCE_DB_PATH,
+    normalize_reproduce_video_provider,
     logger,
 )
 from .models import (
@@ -148,6 +150,7 @@ def _reproduce_job_to_record(job: VideoReproduceJobState) -> dict[str, Any]:
         "image_generation_backend": job.image_generation_backend,
         "segmentation_backend": job.segmentation_backend,
         "reference_mode": job.reference_mode,
+        "video_provider": job.video_provider,
     }
 
 
@@ -181,6 +184,7 @@ def _reproduce_job_from_record(payload: dict[str, Any]) -> VideoReproduceJobStat
             payload.get("segmentation_backend") or DEFAULT_REPRODUCE_SEGMENTATION
         ),
         reference_mode=(payload.get("reference_mode") or DEFAULT_REPRODUCE_REFERENCE_MODE),
+        video_provider=normalize_reproduce_video_provider(payload.get("video_provider")),
     )
 
 
@@ -251,6 +255,7 @@ class VideoReproduceJobStore:
         image_generation_backend: str,
         segmentation_backend: str,
         reference_mode: str = DEFAULT_REPRODUCE_REFERENCE_MODE,
+        video_provider: str = DEFAULT_REPRODUCE_VIDEO_PROVIDER,
     ) -> None:
         async with self._lock:
             state = VideoReproduceJobState(
@@ -262,6 +267,7 @@ class VideoReproduceJobStore:
                 image_generation_backend=image_generation_backend,
                 segmentation_backend=segmentation_backend,
                 reference_mode=reference_mode or DEFAULT_REPRODUCE_REFERENCE_MODE,
+                video_provider=video_provider,
             )
             state.add_message("queued", "Video reproduce workflow queued.")
             self._jobs[job_id] = state
@@ -549,6 +555,7 @@ class VideoReproduceJobStore:
             image_generation_backend=job.image_generation_backend,
             segmentation_backend=job.segmentation_backend,
             reference_mode=job.reference_mode,
+            video_provider=job.video_provider,
             messages=messages,
             segments=segments,
         )

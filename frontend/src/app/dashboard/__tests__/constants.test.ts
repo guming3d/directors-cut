@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { VIDEO_PROVIDER_OPTIONS, getDurationOptions, isFalProvider } from "../constants";
+import {
+  REPRODUCE_VIDEO_PROVIDER_OPTIONS,
+  VIDEO_PROVIDER_OPTIONS,
+  getDurationOptions,
+  isFalProvider,
+} from "../constants";
 
 describe("getDurationOptions", () => {
   it("offers the cheap 4-second option for Seedance", () => {
@@ -43,5 +48,15 @@ describe("Foundry Fal models", () => {
 
   it("does not treat inherited object keys as Fal providers", () => {
     expect(isFalProvider("constructor")).toBe(false);
+  });
+});
+
+describe("REPRODUCE_VIDEO_PROVIDER_OPTIONS", () => {
+  it("keeps Kling as the default reproduce model", () => {
+    expect(REPRODUCE_VIDEO_PROVIDER_OPTIONS[0]).toBe("kling");
+  });
+
+  it("offers every Fal model for reproduce", () => {
+    expect(REPRODUCE_VIDEO_PROVIDER_OPTIONS.filter((option) => isFalProvider(option))).toHaveLength(4);
   });
 });

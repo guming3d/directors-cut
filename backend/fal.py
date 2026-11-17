@@ -86,25 +86,34 @@ def build_fal_payload(
     duration_seconds: int,
     resolution: str,
     image_url: str | None = None,
+    end_image_url: str | None = None,
+    generate_audio: bool | None = None,
 ) -> dict[str, Any]:
-    """Request body for the spec's text-to-video or image-to-video route."""
+    """Request body for the spec's text-to-video or image-to-video route.
 
+    ``end_image_url`` is only sent with a start image (image-to-video), and
+    ``generate_audio`` defaults to FAL_GENERATE_AUDIO; MiniMax has no audio switch.
+    """
+
+    audio = FAL_GENERATE_AUDIO if generate_audio is None else generate_audio
     payload: dict[str, Any] = {"model": spec.deployment, "prompt": prompt_text.strip()}
     if image_url:
         payload[spec.image_field] = image_url
+        if end_image_url:
+            payload[spec.end_image_field] = end_image_url
     aspect_ratio = nearest_aspect_ratio(resolution, _TEXT_ASPECT_RATIOS[spec.family])
 
     if spec.family == "kling":
         # Kling takes the duration as a string enum, "3" to "15".
         payload["duration"] = str(int(duration_seconds))
-        payload["generate_audio"] = FAL_GENERATE_AUDIO
+        payload["generate_audio"] = audio
         if not image_url:
             payload["aspect_ratio"] = aspect_ratio
     elif spec.family == "ltx":
         payload["duration"] = int(duration_seconds)
         payload["resolution"] = "1080p" if _is_1080(resolution) else "720p"
         payload["aspect_ratio"] = aspect_ratio
-        payload["generate_audio"] = FAL_GENERATE_AUDIO
+        payload["generate_audio"] = audio
     elif spec.family == "minimax":
         payload["duration"] = int(duration_seconds)
         payload["resolution"] = "1080P" if _is_1080(resolution) else "768P"
@@ -268,9 +277,10 @@ async def _download_video(url: str, dest: Path) -> None:
 
 def _loggable_payload(payload: dict[str, Any], spec: FalModelSpec) -> dict[str, Any]:
     logged = dict(payload)
-    image = logged.get(spec.image_field)
-    if isinstance(image, str) and image.startswith("data:"):
-        logged[spec.image_field] = f"<data URI omitted, {len(image)} chars>"
+    for field in (spec.image_field, spec.end_image_field):
+        image = logged.get(field)
+        if isinstance(image, str) and image.startswith("data:"):
+            logged[field] = f"<data URI omitted, {len(image)} chars>"
     return logged
 
 
@@ -282,6 +292,8 @@ async def render_fal_clip(
     resolution: str,
     output_path: Path,
     primary_image_path: str | None = None,
+    tail_image_path: str | None = None,
+    generate_audio: bool | None = None,
 ) -> FalRenderResult:
     spec = fal_model(provider)
     if duration_seconds not in spec.durations:
@@ -291,12 +303,17 @@ async def render_fal_clip(
     await _auth_headers()  # fail fast on missing credentials before encoding images
 
     image_url = await asyncio.to_thread(image_data_uri, primary_image_path) if primary_image_path else None
+    end_image_url = (
+        await asyncio.to_thread(image_data_uri, tail_image_path) if image_url and tail_image_path else None
+    )
     payload = build_fal_payload(
         spec,
         prompt_text=prompt_text,
         duration_seconds=duration_seconds,
         resolution=resolution,
         image_url=image_url,
+        end_image_url=end_image_url,
+        generate_audio=generate_audio,
     )
     route = spec.image_to_video_path if image_url else spec.text_to_video_path
     submit_url = f"{base}/{route}"

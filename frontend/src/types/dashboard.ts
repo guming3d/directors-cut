@@ -205,6 +205,7 @@ export type VideoReproduceJob = {
   final_video_url: string | null;
   segmentation_backend: ReproduceSegmentationOption;
   reference_mode: ReferenceFrameMode;
+  video_provider?: string;
   messages: JobMessage[];
   segments: VideoReproduceSegment[];
 };

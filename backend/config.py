@@ -104,6 +104,8 @@ class FalModelSpec:
     # Durations the app offers; each model's API accepts a different range.
     durations: tuple[int, ...]
     family: str  # "kling", "ltx", or "minimax": selects the request shape
+    # Request field for an optional end frame on image-to-video.
+    end_image_field: str = "end_image_url"
 
 
 def _durations_env(name: str, default: tuple[int, ...], accepted: tuple[int, ...]) -> tuple[int, ...]:
@@ -194,6 +196,24 @@ def normalize_image_generator(value: Optional[str], default: str = "gpt-image-2.
 
 
 DEFAULT_IMAGE_GENERATOR = normalize_image_generator(os.getenv("REPRODUCE_IMAGE_GENERATOR"))
+
+# Video reproduce renders each segment from its start (and optionally end)
+# frame, which native Kling and the Fal models support.
+SUPPORTED_REPRODUCE_VIDEO_PROVIDERS = ("kling", *FAL_VIDEO_PROVIDERS)
+_reproduce_provider_env = (os.getenv("REPRODUCE_VIDEO_PROVIDER") or "kling").strip().lower()
+DEFAULT_REPRODUCE_VIDEO_PROVIDER = (
+    _reproduce_provider_env if _reproduce_provider_env in SUPPORTED_REPRODUCE_VIDEO_PROVIDERS else "kling"
+)
+
+
+def normalize_reproduce_video_provider(value: Optional[str]) -> str:
+    """Reproduce provider; jobs stored before the setting existed were Kling."""
+
+    lowered = (value or "").strip().lower()
+    if not lowered:
+        return "kling"
+    return lowered if lowered in SUPPORTED_REPRODUCE_VIDEO_PROVIDERS else DEFAULT_REPRODUCE_VIDEO_PROVIDER
+
 
 # Video reproduce segmentation defaults
 SUPPORTED_REPRODUCE_SEGMENTERS = ("content_understanding", "opencv")
@@ -741,6 +761,9 @@ __all__ = [
     "SEEDANCE_RESOLUTION",
     "SEEDANCE_SUPPORTED_ASPECT_RATIOS",
     "SEEDANCE_WATERMARK",
+    "DEFAULT_REPRODUCE_VIDEO_PROVIDER",
+    "SUPPORTED_REPRODUCE_VIDEO_PROVIDERS",
+    "normalize_reproduce_video_provider",
     "FAL_CREATE_MAX_RETRIES",
     "FAL_GENERATE_AUDIO",
     "FAL_MAX_CONCURRENT_TASKS",

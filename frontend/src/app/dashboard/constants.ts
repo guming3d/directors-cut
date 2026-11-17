@@ -80,6 +80,15 @@ export const VIDEO_PROVIDER_OPTIONS = [
   "fal-minimax-h3-max-turbo",
 ] as const;
 
+// Reproduce renders each segment from its start (and end) frame: native Kling or a Fal model.
+export const REPRODUCE_VIDEO_PROVIDER_OPTIONS = [
+  "kling",
+  "fal-kling-v3-pro",
+  "fal-ltx-2.5-pro",
+  "fal-minimax-h3-max",
+  "fal-minimax-h3-max-turbo",
+] as const;
+
 export const isFalProvider = (provider: string | null): provider is string =>
   provider !== null && Object.prototype.hasOwnProperty.call(FAL_DURATION_OPTIONS, provider);
 

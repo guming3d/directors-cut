@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from .config import (
     DEFAULT_IMAGE_GENERATOR,
     DEFAULT_REPRODUCE_REFERENCE_MODE,
+    DEFAULT_REPRODUCE_VIDEO_PROVIDER,
     DEFAULT_REPRODUCE_SEGMENTATION,
     DEFAULT_SORA_RESOLUTION,
     DEFAULT_VIDEO_PROVIDER,
@@ -387,6 +388,7 @@ class VideoReproduceSegment:
     start_seconds: float
     end_seconds: float
     duration_seconds: float
+    # Clip length requested from the job's video provider (named when Kling was the only one).
     kling_duration_seconds: int
     segment_id: Optional[str] = None
     tags: list[str] = field(default_factory=list)
@@ -431,6 +433,8 @@ class VideoReproduceJobState:
     image_generation_backend: str = DEFAULT_IMAGE_GENERATOR
     segmentation_backend: str = DEFAULT_REPRODUCE_SEGMENTATION
     reference_mode: str = DEFAULT_REPRODUCE_REFERENCE_MODE
+    # "kling" or a Fal model; fixed per job because segment clip lengths depend on it.
+    video_provider: str = DEFAULT_REPRODUCE_VIDEO_PROVIDER
     messages: list[ProgressMessage] = field(default_factory=list)
     segments: list[VideoReproduceSegment] = field(default_factory=list)
 
@@ -645,6 +649,7 @@ class VideoReproduceJobResponse(BaseModel):
     image_generation_backend: str
     segmentation_backend: str
     reference_mode: str
+    video_provider: str = "kling"
     messages: list[JobMessageModel]
     segments: list[VideoReproduceSegmentModel] = Field(default_factory=list)
 

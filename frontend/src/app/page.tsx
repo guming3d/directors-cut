@@ -40,6 +40,7 @@ import {
   DEFAULT_WORKFLOW_PROMPT_TEMPLATE,
   IMAGE_GENERATOR_OPTIONS,
   REFERENCE_FRAME_OPTIONS,
+  REPRODUCE_VIDEO_PROVIDER_OPTIONS,
   SEGMENTATION_OPTIONS,
   SORA_DURATION_OPTIONS,
   TABS,
@@ -346,6 +347,9 @@ export default function Home() {
     useState<ReproduceSegmentationOption>(SEGMENTATION_OPTIONS[0].value);
   const [reproduceReferenceMode, setReproduceReferenceMode] =
     useState<ReferenceFrameMode>(REFERENCE_FRAME_OPTIONS[0].value);
+  const [reproduceVideoProvider, setReproduceVideoProvider] = useState<string>(
+    REPRODUCE_VIDEO_PROVIDER_OPTIONS[0],
+  );
   const [reproduceError, setReproduceError] = useState<string | null>(null);
   const [reproduceFormError, setReproduceFormError] = useState<string | null>(null);
   const [isSubmittingReproduce, setIsSubmittingReproduce] = useState(false);
@@ -1752,6 +1756,7 @@ export default function Home() {
       formData.append("imageGenerator", reproduceImageGenerator);
       formData.append("segmentationBackend", reproduceSegmentation);
       formData.append("frameReferenceMode", reproduceReferenceMode);
+      formData.append("videoProvider", reproduceVideoProvider);
       const response = await apiFetch(`${apiBase}/api/reproduce`, {
         method: "POST",
         body: formData,
@@ -2590,7 +2595,26 @@ export default function Home() {
             </div>
             <div className="space-y-2">
               <label className="text-sm font-semibold text-slate-500 dark:text-slate-400">
-                {translate("Parallel Kling renders")}
+                {translate("Video model")}
+              </label>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                {translate("Select which model re-renders each segment.")}
+              </p>
+              <select
+                value={reproduceVideoProvider}
+                onChange={(event) => setReproduceVideoProvider(event.target.value)}
+                className="w-full rounded border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 shadow-inner focus:border-slate-500 focus:outline-none focus:ring-2 focus:ring-slate-800"
+              >
+                {REPRODUCE_VIDEO_PROVIDER_OPTIONS.map((option) => (
+                  <option key={option} value={option}>
+                    {getVideoProviderLabel(option)}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="space-y-2">
+              <label className="text-sm font-semibold text-slate-500 dark:text-slate-400">
+                {translate("Parallel renders")}
               </label>
               <input
                 type="number"
@@ -2606,7 +2630,7 @@ export default function Home() {
                 {translate("Stylized frame generator")}
               </label>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                {translate("Select how key frames get stylized before Kling renders.")}
+                {translate("Select how key frames get stylized before rendering.")}
               </p>
               <select
                 value={reproduceImageGenerator}
@@ -2626,7 +2650,7 @@ export default function Home() {
               </label>
               <p className="text-xs text-slate-500 dark:text-slate-400">
                 {translate(
-                  "Choose whether Kling receives both start and end frames or only the first frame reference.",
+                  "Choose whether the video model receives both start and end frames or only the first frame reference.",
                 )}
               </p>
               <select
@@ -4050,7 +4074,11 @@ export default function Home() {
                   <dd className="mt-1">{translate(getReferenceModeLabel(reproduceJob.reference_mode))}</dd>
                 </div>
                 <div>
-                  <dt className="text-xs uppercase tracking-wide text-slate-500">{translate("Parallel Kling renders")}</dt>
+                  <dt className="text-xs uppercase tracking-wide text-slate-500">{translate("Video model")}</dt>
+                  <dd className="mt-1">{getVideoProviderLabel(reproduceJob.video_provider ?? "kling")}</dd>
+                </div>
+                <div>
+                  <dt className="text-xs uppercase tracking-wide text-slate-500">{translate("Parallel renders")}</dt>
                   <dd className="mt-1">{reproduceJob.thread_count}</dd>
                 </div>
               </dl>
@@ -4071,7 +4099,7 @@ export default function Home() {
                   )}
                 </div>
                 <div>
-                  <h4 className="text-sm font-semibold text-zinc-600 dark:text-slate-300">{translate("Merged Kling video")}</h4>
+                  <h4 className="text-sm font-semibold text-zinc-600 dark:text-slate-300">{translate("Merged video")}</h4>
                   {reproduceFinalVideoUrl ? (
                     <video
                       controls

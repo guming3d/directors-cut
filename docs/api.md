@@ -39,11 +39,11 @@ The backend is a FastAPI app; interactive docs are at `/docs` on a running serve
 
 ## Video reproduce
 
-- `POST /api/reproduce` — upload a reference video and start the Kling reproduce workflow
+- `POST /api/reproduce` — upload a reference video and start the reproduce workflow; form field `videoProvider` picks `kling` (default) or a Fal model (`fal-kling-v3-pro`, `fal-ltx-2.5-pro`, `fal-minimax-h3-max`, `fal-minimax-h3-max-turbo`)
 - `GET /api/reproduce` — list reproduce jobs with cached segments, prompts, and output links
-- `GET /api/reproduce/{job_id}` — inspect a specific reproduce job (segments, stylized frames, Kling versions, and merged output)
+- `GET /api/reproduce/{job_id}` — inspect a specific reproduce job (segments, stylized frames, rendered versions, and merged output)
 - `POST /api/reproduce/{job_id}/segments/{segment_order}/regenerate` — supply a custom prompt to rerender a single segment
-- `POST /api/reproduce/{job_id}/rerun` — resume a failed reproduce job without re-calling the reasoning model, gpt-image-2.5, or Kling for cached artifacts
+- `POST /api/reproduce/{job_id}/rerun` — resume a failed reproduce job without re-calling the reasoning model, gpt-image-2.5, or the video model for cached artifacts
 - `DELETE /api/reproduce/{job_id}` — remove a reproduce job and its workspace assets
 
 ## Static files

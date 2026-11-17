@@ -28,6 +28,7 @@ from .config import (
     CONTENT_UNDERSTANDING_MAX_UPLOAD_BYTES,
     DEFAULT_IMAGE_GENERATOR,
     DEFAULT_REPRODUCE_REFERENCE_MODE,
+    DEFAULT_REPRODUCE_VIDEO_PROVIDER,
     DEFAULT_REPRODUCE_SEGMENTATION,
     DEFAULT_SORA_RESOLUTION,
     DEFAULT_VIDEO_PROVIDER,
@@ -38,6 +39,7 @@ from .config import (
     SINGLE_VIDEO_JOBS_DIR,
     STATIC_URL_PREFIX,
     SUPPORTED_REPRODUCE_REFERENCE_MODES,
+    SUPPORTED_REPRODUCE_VIDEO_PROVIDERS,
     SUPPORTED_REPRODUCE_SEGMENTERS,
     SUPPORTED_VIDEO_PROVIDERS,
     allowed_origins,
@@ -702,6 +704,7 @@ async def create_reproduce_job(
     image_generator: str | None = Form(default=None, alias="imageGenerator"),
     segmentation_backend: str | None = Form(default=None, alias="segmentationBackend"),
     frame_reference_mode: str | None = Form(default=None, alias="frameReferenceMode"),
+    video_provider: str | None = Form(default=None, alias="videoProvider"),
 ) -> VideoReproduceJobResponse:
     if video_file.content_type and not video_file.content_type.startswith("video/"):
         raise HTTPException(status_code=400, detail="Upload a valid video file (mp4, mov, webm).")
@@ -729,6 +732,10 @@ async def create_reproduce_job(
     )
     if requested_reference_mode not in SUPPORTED_REPRODUCE_REFERENCE_MODES:
         requested_reference_mode = DEFAULT_REPRODUCE_REFERENCE_MODE
+    requested_provider = (video_provider or DEFAULT_REPRODUCE_VIDEO_PROVIDER).strip().lower()
+    if requested_provider not in SUPPORTED_REPRODUCE_VIDEO_PROVIDERS:
+        supported = ", ".join(SUPPORTED_REPRODUCE_VIDEO_PROVIDERS)
+        raise HTTPException(status_code=400, detail=f"Video reproduce supports these video models: {supported}.")
     await VIDEO_REPRODUCE_STORE.create_job(
         job_id,
         filename,
@@ -738,6 +745,7 @@ async def create_reproduce_job(
         requested_generator,
         requested_segmentation,
         requested_reference_mode,
+        requested_provider,
     )
     job_dir = reproduce_job_root(job_id)
     destination = job_dir / filename

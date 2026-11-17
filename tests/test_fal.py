@@ -138,6 +138,40 @@ def test_minimax_payload_has_no_audio_flag():
     assert "generate_audio" not in payload
 
 
+def test_payload_sends_end_frame_with_a_start_image():
+    payload = fal.build_fal_payload(
+        config.FAL_MODELS["fal-minimax-h3-max"],
+        prompt_text="x",
+        duration_seconds=4,
+        resolution="720x1280",
+        image_url="data:start",
+        end_image_url="data:end",
+    )
+
+    assert (payload["image_url"], payload["end_image_url"]) == ("data:start", "data:end")
+
+
+def test_payload_drops_end_frame_without_a_start_image():
+    payload = fal.build_fal_payload(
+        config.FAL_MODELS["fal-kling-v3-pro"],
+        prompt_text="x",
+        duration_seconds=4,
+        resolution="720x1280",
+        end_image_url="data:end",
+    )
+
+    assert "end_image_url" not in payload
+
+
+def test_payload_audio_can_be_turned_off_per_call():
+    payload = fal.build_fal_payload(
+        config.FAL_MODELS["fal-ltx-2.5-pro"], prompt_text="x", duration_seconds=6, resolution="720x1280",
+        generate_audio=False,
+    )
+
+    assert payload["generate_audio"] is False
+
+
 def test_image_data_uri_is_jpeg(tmp_path):
     assert fal.image_data_uri(_start_image(tmp_path)).startswith("data:image/jpeg;base64,")
 
