@@ -3,7 +3,8 @@
 import { ChangeEvent, FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Modal from "@/components/Modal";
 import WorkflowProgress from "@/components/WorkflowProgress";
-import { ImageFrame, MaterialGroup, VideoFrame, aspectRatioOf } from "@/components/SceneMedia";
+import { ImageFrame, MaterialGroup, MaterialItem, VideoFrame, VideoStill, aspectRatioOf } from "@/components/SceneMedia";
+import { ImageLightbox, LightboxImage } from "@/components/ImageLightbox";
 import {
   Field,
   SegmentedControl,
@@ -11,27 +12,28 @@ import {
   SettingsList,
   fileInputClass,
   inputClass,
+  compactPrimaryButtonClass,
   primaryButtonClass,
   secondaryButtonClass,
 } from "@/components/ui/controls";
 import { LanguageToggle } from "@/components/dashboard/LanguageToggle";
 import { ThemeToggle } from "@/components/dashboard/ThemeToggle";
-import { WorkflowTable } from "@/components/dashboard/WorkflowTable";
-import { SingleJobsTable } from "@/components/dashboard/SingleJobsTable";
-import { InsightJobsTable } from "@/components/dashboard/InsightJobsTable";
-import { ReproduceJobsTable } from "@/components/dashboard/ReproduceJobsTable";
+import { JobList, JobListItem } from "@/components/dashboard/JobList";
+import { DetailHeader } from "@/components/dashboard/DetailHeader";
+import { JobProgress } from "@/components/dashboard/JobProgress";
 import {
   ArrowDownTrayIcon,
   ArrowPathIcon,
   CheckCircleIcon,
-  ClockIcon,
   DocumentTextIcon,
   ExclamationTriangleIcon,
-  FilmIcon,
   PaperAirplaneIcon,
   PlayCircleIcon,
   TrashIcon,
   ArrowRightStartOnRectangleIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  XMarkIcon,
 } from "@heroicons/react/24/outline";
 import Image from "next/image";
 import {
@@ -53,7 +55,6 @@ import {
   getReferenceModeLabel,
   getSegmentationLabel,
   resolutionOptions,
-  stageIcons,
   terminalStatuses,
 } from "./dashboard/constants";
 import {
@@ -61,9 +62,10 @@ import {
   formatSeconds,
   formatSegmentTimestampDisplay,
   formatTimeDistance,
-  formatTimestamp,
-  getStatusToken,
-  stageLabel,
+  activeStageLabel,
+  formatElapsed,
+  formatShortDateTime,
+  workflowTitle,
 } from "./dashboard/utils";
 import { translateValue } from "./dashboard/translations";
 import {
@@ -78,6 +80,7 @@ import {
   SingleVideoJob,
   TabId,
   VideoInsightJob,
+  VideoInsightSegment,
   VideoReproduceJob,
   VideoReproduceSegment,
   VisualStyle,
@@ -357,11 +360,26 @@ export default function Home() {
   const [segmentPrompts, setSegmentPrompts] = useState<Record<number, string>>({});
 
   // Modal states
+  // Reference and frame images open full size here instead of in a new tab.
+  const [lightbox, setLightbox] = useState<{ images: LightboxImage[]; index: number } | null>(null);
+  const openMaterials = useCallback((items: MaterialItem[], index: number) => {
+    setLightbox({ images: items.map((item) => ({ src: item.src, label: item.label, alt: item.alt })), index });
+  }, []);
+  const openInsightFrames = (segment: VideoInsightSegment, index: number) => {
+    const frames = [
+      { url: buildAssetUrl(apiBase, segment.start_frame_url), label: translate("Start frame") },
+      { url: buildAssetUrl(apiBase, segment.end_frame_url), label: translate("End frame") },
+    ];
+    const images = frames.filter((frame) => frame.url).map((frame) => ({ src: frame.url as string, label: frame.label }));
+    const target = frames[index]?.url;
+    setLightbox({ images, index: Math.max(0, images.findIndex((image) => image.src === target)) });
+  };
+  // "split" shows the job list and the open job; "detail" hides the list; "list" closes the job.
+  const [paneLayout, setPaneLayout] = useState<"split" | "detail" | "list">("split");
   const [isCreateWorkflowModalOpen, setIsCreateWorkflowModalOpen] = useState(false);
   const [isCreateSingleVideoModalOpen, setIsCreateSingleVideoModalOpen] = useState(false);
   const [isCreateInsightModalOpen, setIsCreateInsightModalOpen] = useState(false);
   const [isCreateReproduceModalOpen, setIsCreateReproduceModalOpen] = useState(false);
-  const [isJobDetailModalOpen, setIsJobDetailModalOpen] = useState(false);
 
   const loadCombinedJobs = useCallback(async () => {
     try {
@@ -671,18 +689,24 @@ export default function Home() {
     setSceneRegenerationTargets({});
   }, [job?.job_id]);
 
+  // The API lists scenes in the order they finished rendering; show them in story order.
+  const orderedScenes = useMemo(
+    () => [...(job?.scenes ?? [])].sort((a, b) => a.order - b.order),
+    [job?.scenes],
+  );
+
   useEffect(() => {
-    if (!job?.scenes?.length) {
+    if (!orderedScenes.length) {
       setActiveSceneOrder(null);
       return;
     }
     setActiveSceneOrder((current) => {
-      if (current && job.scenes.some((scene) => scene.order === current)) {
+      if (current && orderedScenes.some((scene) => scene.order === current)) {
         return current;
       }
-      return job.scenes[0].order;
+      return orderedScenes[0].order;
     });
-  }, [job?.scenes]);
+  }, [orderedScenes]);
 
   useEffect(() => {
     if (!job?.scenes?.length) {
@@ -914,11 +938,9 @@ export default function Home() {
   const hasScenes = Boolean(job?.scenes?.length);
   const isWorkflowActive = job?.status === "running" || job?.status === "queued";
   const canRecompose = Boolean(hasScenes && !isWorkflowActive);
-  const currentStatusToken = getStatusToken(job?.status, language);
   const showSequenceReferences = job?.generation_mode === "sequence";
   const showAiFirstFrames = Boolean(job?.generate_ai_first_frame);
-  const activeScene =
-    job?.scenes?.find((scene) => scene.order === activeSceneOrder) ?? job?.scenes?.[0];
+  const activeScene = orderedScenes.find((scene) => scene.order === activeSceneOrder) ?? orderedScenes[0];
   const activeSceneVersions = activeScene?.versions ?? [];
   const activeSceneSelectedVersion =
     activeSceneVersions.find((version) => version.version_id === activeScene?.selected_version_id) ??
@@ -949,13 +971,10 @@ export default function Home() {
     .filter((url): url is string => Boolean(url));
 
   const singleVideoUrl = buildAssetUrl(apiBase, singleJob?.video_url);
-  const singleStatusToken = getStatusToken(singleJob?.status, language);
   const insightVideoUrl = buildAssetUrl(apiBase, insightJob?.video_url);
   const insightResultUrl = buildAssetUrl(apiBase, insightJob?.result_url);
-  const insightStatusToken = getStatusToken(insightJob?.status, language);
   const reproduceSourceVideoUrl = buildAssetUrl(apiBase, reproduceJob?.video_url);
   const reproduceFinalVideoUrl = buildAssetUrl(apiBase, reproduceJob?.final_video_url);
-  const reproduceStatusToken = getStatusToken(reproduceJob?.status, language);
   const workflowProviderSelection =
     workflowVideoProvider ?? availableVideoProviders[0] ?? VIDEO_PROVIDER_OPTIONS[0];
   const singleProviderSelection =
@@ -965,7 +984,7 @@ export default function Home() {
 
 
   const panelCardClass =
-    "rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/50 p-6 shadow-2xl backdrop-blur-xl";
+    "rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/50 p-4 shadow-sm backdrop-blur-xl";
   const scrollToWorkspaceTop = () => {
     if (typeof window !== "undefined") {
       window.scrollTo({ top: 0, behavior: "smooth" });
@@ -2156,6 +2175,135 @@ export default function Home() {
     );
   }
 
+  // Left column: the active tab's jobs; the open job's details fill the right pane.
+  const listPanel: {
+    items: JobListItem[];
+    activeId: string | null;
+    selectedIds: Set<string>;
+    onSelect: (id: string) => void;
+    onOpen: (id: string) => void;
+    onDelete: () => void;
+    emptyText: string;
+    note: string | null;
+    testIdPrefix: string;
+    hasDetail: boolean;
+  } =
+    activeTab === "combined"
+      ? {
+          items: jobs.map((item) => ({
+            id: item.job_id,
+            title: workflowTitle(item.script, item.job_id, translate("Workflow")),
+            status: item.status,
+            detail: activeStageLabel(item.status, item.stage, language),
+            progress: item.progress,
+            startedAt: item.started_at,
+            facts: [
+              { label: translate("Model"), value: getVideoProviderLabel(item.video_provider || "sora2") },
+              { label: translate("Resolution"), value: item.resolution },
+              { label: translate("Mode"), value: translate(item.generation_mode === "sequence" ? "Sequence" : "Parallel") },
+            ],
+          })),
+          activeId: activeJobId,
+          selectedIds: selectedCombinedJobs,
+          onSelect: toggleCombinedSelection,
+          onOpen: (id) => {
+            const item = jobs.find((candidate) => candidate.job_id === id);
+            if (item) {
+              setActiveJobId(id);
+              setJob(item);
+            }
+          },
+          onDelete: handleDeleteCombinedJobs,
+          emptyText: "Start your first workflow to see it listed here.",
+          note: null,
+          testIdPrefix: "workflow",
+          hasDetail: Boolean(job),
+        }
+      : activeTab === "single"
+        ? {
+            items: singleJobs.map((item) => ({
+              id: item.job_id,
+              title: item.prompt?.trim() || `${translate("Single clip")} ${item.job_id.slice(0, 8)}`,
+              status: item.status,
+              progress: item.progress,
+              startedAt: item.started_at,
+              facts: [
+                { label: translate("Model"), value: getVideoProviderLabel(item.video_provider || "sora2") },
+                { label: translate("Resolution"), value: item.resolution },
+                { label: translate("Duration"), value: `${item.duration}${translate("s")}` },
+              ],
+            })),
+            activeId: activeSingleJobId,
+            selectedIds: selectedSingleJobs,
+            onSelect: toggleSingleSelection,
+            onOpen: (id) => {
+              const item = singleJobs.find((candidate) => candidate.job_id === id);
+              if (item) {
+                setActiveSingleJobId(id);
+                setSingleJob(item);
+              }
+            },
+            onDelete: handleDeleteSingleJobs,
+            emptyText: "Generate a clip to see it listed here.",
+            note: null,
+            testIdPrefix: "single",
+            hasDetail: Boolean(singleJob),
+          }
+        : activeTab === "insight"
+          ? {
+              items: insightJobs.map((item) => ({
+                id: item.job_id,
+                title: item.filename,
+                status: item.status,
+                progress: item.progress,
+                startedAt: item.started_at,
+                facts: [],
+              })),
+              activeId: activeInsightJobId,
+              selectedIds: selectedInsightJobs,
+              onSelect: toggleInsightSelection,
+              onOpen: (id) => {
+                const item = insightJobs.find((candidate) => candidate.job_id === id);
+                if (item) {
+                  setActiveInsightJobId(id);
+                  setInsightJob(item);
+                }
+              },
+              onDelete: handleDeleteInsightJobs,
+              emptyText: "Upload a video to see analysis jobs here.",
+              note: insightError,
+              testIdPrefix: "insight",
+              hasDetail: Boolean(insightJob),
+            }
+          : {
+              items: reproduceJobs.map((item) => ({
+                id: item.job_id,
+                title: item.filename,
+                status: item.status,
+                progress: item.progress,
+                startedAt: item.started_at,
+                facts: [{ label: translate("Model"), value: getVideoProviderLabel(item.video_provider ?? "kling") }],
+              })),
+              activeId: activeReproduceJobId,
+              selectedIds: selectedReproduceJobs,
+              onSelect: toggleReproduceSelection,
+              onOpen: (id) => {
+                const item = reproduceJobs.find((candidate) => candidate.job_id === id);
+                if (item) {
+                  setActiveReproduceJobId(id);
+                  setReproduceJob(item);
+                }
+              },
+              onDelete: handleDeleteReproduceJobs,
+              emptyText: "Upload a video to reproduce segments.",
+              note: reproduceError,
+              testIdPrefix: "reproduce",
+              hasDetail: Boolean(reproduceJob),
+            };
+
+  const showJobList = paneLayout !== "detail";
+  const showJobDetail = paneLayout !== "list";
+
   return (
     <div className="relative min-h-screen overflow-hidden bg-zinc-50 dark:bg-zinc-950 text-slate-900 dark:text-slate-100">
       <div className="pointer-events-none absolute inset-0">
@@ -2221,9 +2369,9 @@ export default function Home() {
         </div>
       </header>
 
-      <div className="relative mx-auto min-h-screen w-full px-4 pb-10 pt-6 max-w-7xl">
-        <div className="mb-6 flex justify-between items-center">
-          <h1 className="text-2xl font-bold text-slate-900 dark:text-slate-100">
+      <div className="relative min-h-screen w-full px-3 pb-4 pt-3">
+        <div className="mb-3 flex justify-between items-center">
+          <h1 className="text-lg font-bold text-slate-900 dark:text-slate-100">
             {activeTab === "combined"
               ? translate("Workflow Runs")
               : activeTab === "single"
@@ -2234,7 +2382,7 @@ export default function Home() {
           </h1>
           <button
             onClick={openPrimaryModal}
-            className="rounded-md bg-slate-900 px-4 py-2 text-sm font-semibold text-white dark:bg-slate-100 dark:text-slate-900 shadow-sm hover:bg-slate-700 transition"
+            className="rounded-md bg-slate-900 px-3 py-1.5 text-sm font-semibold text-white dark:bg-slate-100 dark:text-slate-900 shadow-sm hover:bg-slate-700 transition"
           >
             {activeTab === "combined"
               ? translate("Start Workflow")
@@ -2246,136 +2394,1294 @@ export default function Home() {
           </button>
         </div>
 
-        <div className={`${panelCardClass} overflow-hidden`}>
-          {activeTab === "combined" && (
-            <>
-              <div className="flex items-center justify-end mb-4">
-                  <button
-                    type="button"
-                    onClick={handleDeleteCombinedJobs}
-                    disabled={!selectedCombinedJobs.size}
-                    className="inline-flex items-center gap-1 rounded border border-rose-200 dark:border-rose-900/50 bg-rose-50 dark:bg-rose-950/30 px-3 py-1.5 text-xs font-semibold text-rose-400 transition disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    <TrashIcon className="h-4 w-4" />
-                    {translate("Delete Selected")}
-                  </button>
-              </div>
-              <WorkflowTable
-                jobs={jobs}
-                language={language}
-                translate={translate}
-                selectedJobIds={selectedCombinedJobs}
-                onSelect={toggleCombinedSelection}
-                onRowClick={(item) => {
-                  setActiveJobId(item.job_id);
-                  setJob(item);
-                  setIsJobDetailModalOpen(true);
-                }}
-              />
-            </>
-          )}
-
-          {activeTab === "single" && (
-            <>
-              <div className="flex items-center justify-end mb-4">
-                  <button
-                    type="button"
-                    onClick={handleDeleteSingleJobs}
-                    disabled={!selectedSingleJobs.size}
-                    className="inline-flex items-center gap-1 rounded border border-rose-200 dark:border-rose-900/50 bg-rose-50 dark:bg-rose-950/30 px-3 py-1.5 text-xs font-semibold text-rose-400 transition disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    <TrashIcon className="h-4 w-4" />
-                    {translate("Delete Selected")}
-                  </button>
-              </div>
-              <SingleJobsTable
-                jobs={singleJobs}
-                language={language}
-                translate={translate}
-                selectedJobIds={selectedSingleJobs}
-                onSelect={toggleSingleSelection}
-                onRowClick={(item) => {
-                  setActiveSingleJobId(item.job_id);
-                  setSingleJob(item);
-                  setIsJobDetailModalOpen(true);
-                }}
-              />
-            </>
-          )}
-
-          {activeTab === "insight" && (
-            <>
-              <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-                {insightError ? (
-                  <p className="text-xs text-rose-500 dark:text-rose-300">{translate(insightError)}</p>
+        <div
+          className={`grid items-start gap-3 ${
+            showJobList && showJobDetail ? "lg:grid-cols-[minmax(0,320px)_minmax(0,1fr)]" : "grid-cols-1"
+          }`}
+        >
+          {/* Arrow on the boundary between the panes, centred in the window so it stays reachable while scrolling. */}
+          {showJobDetail ? (
+              <button
+                type="button"
+                onClick={() => setPaneLayout(showJobList ? "detail" : "split")}
+                aria-label={translate(showJobList ? "Hide job list" : "Show job list")}
+                title={translate(showJobList ? "Hide job list" : "Show job list")}
+                className={`fixed top-1/2 z-10 h-12 w-6 -translate-y-1/2 items-center justify-center border border-zinc-200 bg-white text-slate-500 shadow-sm transition hover:bg-slate-100 hover:text-slate-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-slate-400 dark:hover:bg-zinc-800 dark:hover:text-slate-100 ${
+                  showJobList ? "hidden rounded-full lg:flex lg:left-[326px]" : "left-0 flex rounded-r-full border-l-0"
+                }`}
+              >
+                {showJobList ? (
+                  <ChevronLeftIcon aria-hidden="true" className="h-4 w-4" />
                 ) : (
-                  <p className="text-xs text-slate-500">
-                    {translate("Describe using Azure Content Understanding")}
-                  </p>
+                  <ChevronRightIcon aria-hidden="true" className="h-4 w-4" />
                 )}
+              </button>
+          ) : null}
+
+          {showJobList ? (
+          <aside
+            className={`flex flex-col overflow-hidden rounded-lg border border-zinc-200 bg-white/80 shadow-sm backdrop-blur-xl dark:border-zinc-800 dark:bg-zinc-900/50 ${
+              showJobDetail ? "max-h-[45vh] lg:sticky lg:top-16 lg:max-h-[calc(100vh-4.75rem)]" : ""
+            }`}
+          >
+            <div className="flex min-h-11 flex-wrap items-center gap-3 border-b border-zinc-200 px-4 py-2 dark:border-zinc-800">
+              {listPanel.note ? (
+                <p role="alert" className="min-w-0 flex-1 text-xs text-rose-600 dark:text-rose-400">
+                  {translate(listPanel.note)}
+                </p>
+              ) : listPanel.selectedIds.size ? (
+                <p className="text-[13px] font-medium text-zinc-900 dark:text-zinc-100">
+                  {translate("{count} selected").replace("{count}", String(listPanel.selectedIds.size))}
+                </p>
+              ) : (
+                <p className="text-[13px] text-zinc-500">
+                  {translate(listPanel.items.length === 1 ? "{count} job" : "{count} jobs").replace(
+                    "{count}",
+                    String(listPanel.items.length),
+                  )}
+                </p>
+              )}
+              {listPanel.selectedIds.size ? (
                 <button
                   type="button"
-                  onClick={handleDeleteInsightJobs}
-                  disabled={!selectedInsightJobs.size}
-                  className="inline-flex items-center gap-1 rounded border border-rose-200 dark:border-rose-900/50 bg-rose-50 dark:bg-rose-950/30 px-3 py-1.5 text-xs font-semibold text-rose-400 transition disabled:cursor-not-allowed disabled:opacity-50"
+                  onClick={listPanel.onDelete}
+                  className="ml-auto inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[13px] font-medium text-rose-600 transition-colors hover:bg-rose-50 focus-visible:outline-2 focus-visible:outline-sky-600 dark:text-rose-400 dark:hover:bg-rose-950/40"
                 >
-                  <TrashIcon className="h-4 w-4" />
-                  {translate("Delete Selected")}
+                  <TrashIcon aria-hidden="true" className="h-4 w-4" />
+                  {translate("Delete")}
                 </button>
-              </div>
-              <InsightJobsTable
-                jobs={insightJobs}
+              ) : null}
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto">
+              <JobList
+                items={listPanel.items}
+                activeId={listPanel.activeId}
+                selectedIds={listPanel.selectedIds}
+                onSelect={listPanel.onSelect}
+                onOpen={(id) => {
+                  listPanel.onOpen(id);
+                  setPaneLayout((current) => (current === "list" ? "split" : current));
+                }}
+                emptyText={translate(listPanel.emptyText)}
                 language={language}
                 translate={translate}
-                selectedJobIds={selectedInsightJobs}
-                onSelect={toggleInsightSelection}
-                onRowClick={(item) => {
-                  setActiveInsightJobId(item.job_id);
-                  setInsightJob(item);
-                  setIsJobDetailModalOpen(true);
-                }}
+                testIdPrefix={listPanel.testIdPrefix}
+                layout={showJobDetail ? "compact" : "table"}
               />
-            </>
-          )}
+            </div>
+          </aside>
+          ) : null}
 
-          {activeTab === "reproduce" && (
-            <>
-              <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-                {reproduceError ? (
-                  <p className="text-xs text-rose-500 dark:text-rose-300">{translate(reproduceError)}</p>
-                ) : (
-                  <p className="text-xs text-slate-500">
-                    {translate("Investigate and reproduce uploaded videos.")}
-                  </p>
-                )}
-                <button
-                  type="button"
-                  onClick={handleDeleteReproduceJobs}
-                  disabled={!selectedReproduceJobs.size}
-                  className="inline-flex items-center gap-1 rounded border border-rose-200 dark:border-rose-900/50 bg-rose-50 dark:bg-rose-950/30 px-3 py-1.5 text-xs font-semibold text-rose-400 transition disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  <TrashIcon className="h-4 w-4" />
-                  {translate("Delete Selected")}
-                </button>
-              </div>
-              <ReproduceJobsTable
-                jobs={reproduceJobs}
-                language={language}
-                translate={translate}
-                selectedJobIds={selectedReproduceJobs}
-                onSelect={toggleReproduceSelection}
-                onRowClick={(item) => {
-                  setActiveReproduceJobId(item.job_id);
-                  setReproduceJob(item);
-                  setIsJobDetailModalOpen(true);
-                }}
-              />
+          {showJobDetail ? (
+          <section className={`${panelCardClass} relative min-w-0`}>
+            <button
+              type="button"
+              onClick={() => setPaneLayout("list")}
+              aria-label={translate("Close details")}
+              title={translate("Close details")}
+              className="absolute right-2 top-2 z-10 rounded-md p-1 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+            >
+              <XMarkIcon aria-hidden="true" className="h-5 w-5" />
+            </button>
+            {listPanel.hasDetail ? (
+              <>
+              {activeTab === "combined" && job && (
+                <div className="space-y-8">
+                  <DetailHeader
+                    title={workflowTitle(job.script, job.job_id, translate("Workflow"))}
+                    status={job.status}
+                    language={language}
+                    facts={[
+                      getVideoProviderLabel(job.video_provider || "sora2"),
+                      job.resolution,
+                      translate(job.generation_mode === "sequence" ? "Sequence" : "Parallel"),
+                      ...(orderedScenes.length
+                        ? [
+                            translate("{count} scenes × {seconds}s")
+                              .replace("{count}", String(orderedScenes.length))
+                              .replace("{seconds}", String(job.scene_duration ?? orderedScenes[0].duration_seconds)),
+                          ]
+                        : []),
+                      ...(showAiFirstFrames ? [translate("AI first frames")] : []),
+                    ]}
+                    timing={[
+                      translate("Started {time}").replace("{time}", formatShortDateTime(job.started_at, language)),
+                      ...(formatElapsed(job.started_at, job.completed_at, language)
+                        ? [translate("Took {duration}").replace("{duration}", formatElapsed(job.started_at, job.completed_at, language) ?? "")]
+                        : []),
+                    ]}
+                    actions={
+                      <>
+                        {job.script?.trim() ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPromptPreview({
+                                sceneLabel: translate("Workflow prompt"),
+                                versionLabel: translate("Storyboard Script"),
+                                prompt: job.script ?? "",
+                              })
+                            }
+                            className={secondaryButtonClass}
+                          >
+                            <DocumentTextIcon aria-hidden="true" className="h-4 w-4" />
+                            {translate("View script")}
+                          </button>
+                        ) : null}
+                        <button
+                          type="button"
+                          onClick={handleDownloadWorkflowAssets}
+                          disabled={!job?.job_id || isDownloadingAssets}
+                          className={secondaryButtonClass}
+                        >
+                          {isDownloadingAssets ? (
+                            <ArrowPathIcon aria-hidden="true" className="h-4 w-4 animate-spin" />
+                          ) : (
+                            <ArrowDownTrayIcon aria-hidden="true" className="h-4 w-4" />
+                          )}
+                          {translate(isDownloadingAssets ? "Preparing ZIP..." : "Download scene assets")}
+                        </button>
+                        {finalVideoUrl ? (
+                          <a href={finalVideoUrl} download className={compactPrimaryButtonClass}>
+                            <ArrowDownTrayIcon aria-hidden="true" className="h-4 w-4" />
+                            {translate("Download MP4")}
+                          </a>
+                        ) : null}
+                      </>
+                    }
+                  />
+                  {assetDownloadError ? (
+                    <p className="-mt-6 text-xs text-rose-600 dark:text-rose-400">{translate(assetDownloadError)}</p>
+                  ) : null}
 
-            </>
-          )}
+                  {/* Stages only matter while a job runs, or to show where a failed one stopped. */}
+                  {job.status !== "completed" ? (
+                    <WorkflowProgress job={{ ...job, scenes: orderedScenes }} language={language} />
+                  ) : null}
+
+                  {hasScenes && (
+                    <section className="space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <h3 className="text-base font-semibold text-zinc-900 dark:text-zinc-100">{translate("Final video")}</h3>
+                        <div className="flex flex-wrap items-center gap-2">
+                          {finalVideoUrl ? (
+                            <a href={finalVideoUrl} target="_blank" rel="noreferrer" className={secondaryButtonClass}>
+                              <PlayCircleIcon aria-hidden="true" className="h-4 w-4" />
+                              {translate("Open in new tab")}
+                            </a>
+                          ) : null}
+                          <button
+                            type="button"
+                            onClick={handleRecompose}
+                            disabled={!canRecompose || isRecomposing}
+                            className={secondaryButtonClass}
+                          >
+                            <ArrowPathIcon aria-hidden="true" className={`h-4 w-4 ${isRecomposing ? "animate-spin" : ""}`} />
+                            {translate(finalVideoUrl ? "Regenerate Final Video" : "Compose Available Scenes")}
+                          </button>
+                        </div>
+                      </div>
+                      {finalVideoUrl ? (
+                        // Capped by height so the scenes below stay in view.
+                        <div className="flex justify-center rounded-xl bg-zinc-50 p-3 dark:bg-zinc-950/40">
+                          <VideoFrame
+                            key={finalVideoUrl}
+                            src={finalVideoUrl}
+                            initialRatio={jobAspectRatio}
+                            fit="height"
+                            sizeClass="h-[min(55vh,600px)]"
+                            fallbackText={translate("Your browser does not support HTML5 video.")}
+                          />
+                        </div>
+                      ) : null}
+                    </section>
+                  )}
+
+                  {job.scenes?.length ? (
+                    <div className="mt-8">
+                      <h3 className="text-base font-semibold text-zinc-900 dark:text-zinc-100">{translate("Scenes")}</h3>
+                      <div className="mt-3 space-y-4">
+                        {/* Storyboard strip: every scene in story order; pick one to edit it below. */}
+                        <nav aria-label={translate("Scenes")}>
+                          <ol className="flex gap-3 overflow-x-auto pb-2">
+                            {orderedScenes.map((scene) => {
+                              const versions = scene.versions ?? [];
+                              const selectedVersion =
+                                versions.find((version) => version.version_id === scene.selected_version_id) ??
+                                versions[0];
+                              const previewUrl = buildAssetUrl(
+                                apiBase,
+                                showSequenceReferences
+                                  ? scene.last_frame_url ?? selectedVersion?.last_frame_url
+                                  : scene.first_frame_url ??
+                                    selectedVersion?.first_frame_url ??
+                                    selectedVersion?.last_frame_url,
+                              );
+                              // Jobs without AI first frames have no scene images; use a still from the clip.
+                              const stillVideoUrl = previewUrl ? null : buildAssetUrl(apiBase, selectedVersion?.video_url);
+                              const isActive = activeScene?.order === scene.order;
+                              const isFailed = selectedVersion?.source === "failed";
+                              const isRegenerating = Boolean(sceneRegenerating[scene.order]);
+                              const thumbSize = isPortraitJob ? "h-32" : "h-20";
+                              return (
+                                <li key={scene.order} className="flex-none">
+                                  <button
+                                    type="button"
+                                    onClick={() => setActiveSceneOrder(scene.order)}
+                                    aria-current={isActive ? "true" : undefined}
+                                    title={scene.label}
+                                    className={`group block rounded-lg p-1.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-sky-600 ${
+                                      isActive
+                                        ? "bg-zinc-100 ring-2 ring-zinc-900 dark:bg-zinc-800 dark:ring-zinc-100"
+                                        : "hover:bg-zinc-50 dark:hover:bg-zinc-800/60"
+                                    }`}
+                                  >
+                                    <span className="relative block">
+                                      {previewUrl ? (
+                                        <ImageFrame
+                                          src={previewUrl}
+                                          alt={`${scene.label} ${translate("First frame")}`}
+                                          initialRatio={jobAspectRatio}
+                                          fit="height"
+                                          sizeClass={thumbSize}
+                                        />
+                                      ) : stillVideoUrl ? (
+                                        <VideoStill
+                                          src={stillVideoUrl}
+                                          initialRatio={jobAspectRatio}
+                                          fit="height"
+                                          sizeClass={thumbSize}
+                                        />
+                                      ) : (
+                                        <span
+                                          style={{ aspectRatio: String(jobAspectRatio) }}
+                                          className={`block ${thumbSize} rounded-lg border border-dashed border-zinc-300 dark:border-zinc-700`}
+                                        />
+                                      )}
+                                      <span className="absolute left-1.5 top-1.5 rounded bg-black/60 px-1.5 text-[11px] font-semibold tabular-nums text-white">
+                                        {scene.order}
+                                      </span>
+                                      {isRegenerating ? (
+                                        <span className="absolute right-1.5 top-1.5 rounded-full bg-white/90 p-0.5 dark:bg-zinc-900/90">
+                                          <ArrowPathIcon aria-label={translate("Regenerating...")} className="h-3.5 w-3.5 animate-spin text-sky-600" />
+                                        </span>
+                                      ) : isFailed ? (
+                                        <span
+                                          aria-label={translate("Scene generation failed")}
+                                          className="absolute right-1.5 top-1.5 h-2.5 w-2.5 rounded-full bg-rose-500 ring-2 ring-white dark:ring-zinc-900"
+                                        />
+                                      ) : null}
+                                    </span>
+                                    <span className="mt-1.5 flex items-baseline justify-between gap-2 px-0.5 text-xs">
+                                      <span className="min-w-0 max-w-[9rem] truncate font-medium text-zinc-800 dark:text-zinc-200">
+                                        {scene.label.replace(/^Scene\s*\d+\s*[:：]\s*/i, "")}
+                                      </span>
+                                      <span className="flex-none tabular-nums text-zinc-500">
+                                        {scene.duration_seconds}s{versions.length > 1 ? ` · v${versions.length}` : ""}
+                                      </span>
+                                    </span>
+                                  </button>
+                                </li>
+                              );
+                            })}
+                          </ol>
+                        </nav>
+
+                        <div className="min-w-0 space-y-6 rounded-xl border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-900">
+                          {activeScene ? (
+                            <>
+                              <div className="flex flex-wrap items-start justify-between gap-3">
+                                <div className="min-w-0">
+                                  <h3 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
+                                    {activeScene.label}
+                                  </h3>
+                                  <p className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs tabular-nums text-zinc-500 dark:text-zinc-400">
+                                    <span>{activeScene.duration_seconds}s</span>
+                                    {activeSceneSelectedVersion ? (
+                                      <span
+                                        title={
+                                          activeSceneSelectedVersion.video_id
+                                            ? `${translate("Video ID:")} ${activeSceneSelectedVersion.video_id}`
+                                            : undefined
+                                        }
+                                      >
+                                        {activeSceneSelectedVersion.label} ·{" "}
+                                        {formatShortDateTime(activeSceneSelectedVersion.created_at, language)}
+                                      </span>
+                                    ) : null}
+                                  </p>
+                                </div>
+                                {activeSceneSelectedVersion?.prompt ? (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setPromptPreview({
+                                        sceneLabel: activeScene.label,
+                                        versionLabel: activeSceneSelectedVersion.label,
+                                        prompt: activeSceneSelectedVersion.prompt ?? "",
+                                      })
+                                    }
+                                    className={secondaryButtonClass}
+                                  >
+                                    <DocumentTextIcon className="h-4 w-4" />
+                                    {translate("View system prompt")}
+                                  </button>
+                                ) : null}
+                              </div>
+
+                              {activeSceneFailure ? (
+                                <div className="flex items-start gap-2.5 rounded-lg bg-rose-50 px-3.5 py-3 dark:bg-rose-500/10">
+                                  <ExclamationTriangleIcon className="mt-0.5 h-4 w-4 flex-none text-rose-600 dark:text-rose-400" />
+                                  <div className="min-w-0">
+                                    <p className="text-sm font-medium text-rose-700 dark:text-rose-300">
+                                      {translate(
+                                        activeSceneFailure === activeSceneSelectedVersion
+                                          ? "Scene generation failed"
+                                          : "Last regeneration failed",
+                                      )}
+                                    </p>
+                                    <p className="break-words text-xs text-rose-600 dark:text-rose-300">
+                                      {activeSceneFailure.error ??
+                                        translate("Generation blocked. Update the prompt and regenerate this scene.")}
+                                    </p>
+                                  </div>
+                                </div>
+                              ) : null}
+
+                              {sceneRegenerating[activeScene.order] ? (
+                                <div className="flex items-center gap-2.5 rounded-lg bg-blue-50 px-3.5 py-3 text-sm text-blue-700 dark:bg-blue-500/10 dark:text-blue-300">
+                                  <ArrowPathIcon className="h-4 w-4 flex-none animate-spin" />
+                                  <span className="font-medium">{translate("Scene regeneration in progress")}</span>
+                                  <span className="text-blue-600/80 dark:text-blue-300/80">{translate("Awaiting version refresh...")}</span>
+                                </div>
+                              ) : null}
+
+                              <div
+                                className={`grid gap-6 ${
+                                  isPortraitJob
+                                    ? "lg:grid-cols-[auto_minmax(0,1fr)]"
+                                    : "xl:grid-cols-[minmax(0,3fr)_minmax(320px,2fr)]"
+                                }`}
+                              >
+                                <div className="min-w-0">
+                                  {activeSceneVideoUrl ? (
+                                    <VideoFrame
+                                      key={`${activeSceneSelectedVersion?.version_id ?? "scene"}-${activeSceneVideoUrl}`}
+                                      src={activeSceneVideoUrl}
+                                      initialRatio={jobAspectRatio}
+                                      fit={isPortraitJob ? "height" : "width"}
+                                      sizeClass={isPortraitJob ? "h-[min(64vh,600px)] min-h-[320px]" : ""}
+                                      fallbackText={translate("Version video unavailable.")}
+                                    />
+                                  ) : (
+                                    <div
+                                      style={{ aspectRatio: String(jobAspectRatio) }}
+                                      className={`flex items-center justify-center rounded-lg border border-dashed border-slate-300 text-sm text-slate-500 dark:border-slate-700 dark:text-slate-400 ${
+                                        isPortraitJob ? "h-[min(64vh,600px)] min-h-[320px]" : "w-full"
+                                      }`}
+                                    >
+                                      {translate("Video pending...")}
+                                    </div>
+                                  )}
+                                </div>
+
+                                <div className="min-w-0 space-y-6">
+                                  <Field label={translate("Edit prompt before regenerating")} htmlFor="scene-prompt-edit">
+                                    <textarea
+                                      id="scene-prompt-edit"
+                                      className={`${inputClass} min-h-[200px] resize-y py-2.5 leading-6`}
+                                      value={
+                                        scenePromptEdits[activeScene.order] ??
+                                        activeSceneSelectedVersion?.prompt ??
+                                        ""
+                                      }
+                                      onChange={(event) =>
+                                        setScenePromptEdits((prev) => ({
+                                          ...prev,
+                                          [activeScene.order]: event.target.value,
+                                        }))
+                                      }
+                                      placeholder={translate("Edit prompt before regenerating")}
+                                    />
+                                  </Field>
+                                  <div className="-mt-3 flex flex-wrap items-center justify-end gap-2">
+                                    {scenePromptEdits[activeScene.order] !== undefined &&
+                                    scenePromptEdits[activeScene.order] !== (activeSceneSelectedVersion?.prompt ?? "") ? (
+                                      <p className="mr-auto flex items-center gap-2 text-xs text-amber-700 dark:text-amber-400">
+                                        {translate("Edited — regenerate to apply")}
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            setScenePromptEdits((prev) => {
+                                              const next = { ...prev };
+                                              delete next[activeScene.order];
+                                              return next;
+                                            })
+                                          }
+                                          className="font-medium text-zinc-600 underline-offset-2 hover:underline dark:text-zinc-300"
+                                        >
+                                          {translate("Undo edits")}
+                                        </button>
+                                      </p>
+                                    ) : null}
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        handleCopyPrompt(
+                                          scenePromptEdits[activeScene.order] ??
+                                            activeSceneSelectedVersion?.prompt ??
+                                            "",
+                                        )
+                                      }
+                                      className={secondaryButtonClass}
+                                    >
+                                      <DocumentTextIcon className="h-4 w-4" />
+                                      {translate("Copy prompt")}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        handleRegenerateScene(
+                                          activeScene.order,
+                                          scenePromptEdits[activeScene.order] ??
+                                            activeSceneSelectedVersion?.prompt ??
+                                            "",
+                                        )
+                                      }
+                                      disabled={Boolean(sceneRegenerating[activeScene.order])}
+                                      className={`${primaryButtonClass} h-8 px-3 text-xs`}
+                                    >
+                                      <ArrowPathIcon
+                                        className={`h-4 w-4 ${sceneRegenerating[activeScene.order] ? "animate-spin" : ""}`}
+                                      />
+                                      {sceneRegenerating[activeScene.order]
+                                        ? translate("Regenerating...")
+                                        : translate("Regenerate Scene")}
+                                    </button>
+                                  </div>
+
+                                  {characterRefUrls.length || activeSceneFirstFrameUrl || activeSceneLastFrameUrl ? (
+                                    <section
+                                      className="border-t border-zinc-200 pt-4 dark:border-zinc-800"
+                                      title={translate("The images this clip was generated from. Click one to open it full size.")}
+                                    >
+                                      <h4 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                                        {translate("Scene materials")}
+                                      </h4>
+                                      <div className="mt-2 flex flex-wrap items-start gap-x-6 gap-y-4">
+                                        {characterRefUrls.length ? (
+                                          <MaterialGroup
+                                            onOpen={openMaterials}
+                                            title={translate("Character references")}
+                                            initialRatio={jobAspectRatio}
+                                            sizeClass={isPortraitJob ? "h-28" : "h-16"}
+                                            items={characterRefUrls.map((url, index) => ({
+                                              key: url,
+                                              src: url,
+                                              label: `${translate("Character references")} ${index + 1}`,
+                                              alt: `${translate("Character references")} ${index + 1}`,
+                                            }))}
+                                          />
+                                        ) : null}
+                                        {activeSceneFirstFrameUrl ? (
+                                          <MaterialGroup
+                                            onOpen={openMaterials}
+                                            title={translate("First frame")}
+                                            initialRatio={jobAspectRatio}
+                                            sizeClass={isPortraitJob ? "h-28" : "h-16"}
+                                            items={[
+                                              {
+                                                key: activeSceneFirstFrameUrl,
+                                                src: activeSceneFirstFrameUrl,
+                                                label: translate("First frame"),
+                                                alt: `${activeScene.label} ${translate("First frame")}`,
+                                              },
+                                            ]}
+                                          />
+                                        ) : null}
+                                        {activeSceneLastFrameUrl ? (
+                                          <MaterialGroup
+                                            onOpen={openMaterials}
+                                            title={translate("Last frame reference")}
+                                            initialRatio={jobAspectRatio}
+                                            sizeClass={isPortraitJob ? "h-28" : "h-16"}
+                                            items={[
+                                              {
+                                                key: activeSceneLastFrameUrl,
+                                                src: activeSceneLastFrameUrl,
+                                                label: translate("Last frame reference"),
+                                                alt: `${activeScene.label} ${translate("Last frame reference")}`,
+                                              },
+                                            ]}
+                                          />
+                                        ) : null}
+                                      </div>
+                                    </section>
+                                  ) : null}
+
+                                  {job.video_provider === "sora2" ? (
+                                    <form
+                                      className="space-y-3 border-t border-slate-200 pt-5 dark:border-slate-800"
+                                      onSubmit={(event) => handleRemixSubmit(event, activeScene.order)}
+                                    >
+                                      <Field
+                                        label={translate("Remix prompt")}
+                                        htmlFor="scene-remix-prompt"
+                                        hint={
+                                          <>
+                                            {translate("Uses previous video ID:")}{" "}
+                                            {activeSceneSelectedVersion?.video_id ?? translate("Unavailable")}
+                                          </>
+                                        }
+                                      >
+                                        <textarea
+                                          id="scene-remix-prompt"
+                                          className={`${inputClass} min-h-[96px] resize-y py-2.5 leading-6`}
+                                          placeholder={translate("Describe how you want to remix this scene...")}
+                                          value={remixPrompts[activeScene.order] ?? ""}
+                                          onChange={(event) =>
+                                            setRemixPrompts((prev) => ({
+                                              ...prev,
+                                              [activeScene.order]: event.target.value,
+                                            }))
+                                          }
+                                        />
+                                      </Field>
+                                      <div className="flex justify-end">
+                                        <button
+                                          type="submit"
+                                          disabled={
+                                            !activeSceneSelectedVersion?.video_id || remixSubmitting[activeScene.order]
+                                          }
+                                          className={secondaryButtonClass}
+                                        >
+                                          <ArrowPathIcon
+                                            className={`h-4 w-4 ${remixSubmitting[activeScene.order] ? "animate-spin" : ""}`}
+                                          />
+                                          {translate("Remix Scene")}
+                                        </button>
+                                      </div>
+                                    </form>
+                                  ) : null}
+                                </div>
+                              </div>
+
+
+                              {activeSceneVersions.length > 1 ? (
+                              <section className="border-t border-zinc-200 pt-5 dark:border-zinc-800">
+                                <h4 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                                  {translate("Versions")}{" "}
+                                  <span className="font-normal text-slate-500 dark:text-slate-400">({activeSceneVersions.length})</span>
+                                </h4>
+                                <ul className="mt-4 flex gap-3 overflow-x-auto pb-2">
+                                  {activeSceneVersions.map((version) => {
+                                    const versionVideoUrl = buildAssetUrl(apiBase, version.video_url);
+                                    const isActiveVersion = version.version_id === activeScene?.selected_version_id;
+                                    const isBusy = Boolean(selectionSubmitting[version.version_id]);
+                                    const versionMediaSize = isPortraitJob ? "h-56" : "h-32";
+                                    return (
+                                      <li
+                                        key={version.version_id}
+                                        className={`flex w-min min-w-[220px] flex-none flex-col rounded-xl border bg-white p-3 dark:bg-slate-900 ${
+                                          isActiveVersion
+                                            ? "border-blue-600 ring-2 ring-blue-600/15 dark:border-blue-500"
+                                            : "border-slate-200 dark:border-slate-800"
+                                        }`}
+                                      >
+                                        <div className="flex justify-center rounded-lg bg-slate-50 dark:bg-slate-950/40">
+                                          {versionVideoUrl ? (
+                                            <VideoFrame
+                                              key={`${version.version_id}-${versionVideoUrl}`}
+                                              src={versionVideoUrl}
+                                              initialRatio={jobAspectRatio}
+                                              fit="height"
+                                              sizeClass={versionMediaSize}
+                                              fallbackText={translate("Version video unavailable.")}
+                                            />
+                                          ) : (
+                                            <div
+                                              className={`flex ${versionMediaSize} items-center justify-center px-4 text-xs text-slate-500 dark:text-slate-400`}
+                                            >
+                                              {translate("Video unavailable.")}
+                                            </div>
+                                          )}
+                                        </div>
+                                        <div className="mt-3 flex items-center justify-between gap-3">
+                                          <p className="min-w-0 truncate text-sm font-medium text-slate-900 dark:text-slate-100">
+                                            {version.label}
+                                          </p>
+                                          {isActiveVersion ? (
+                                            <span className="inline-flex flex-none items-center gap-1 rounded-full bg-blue-50 px-2 py-0.5 text-xs font-medium text-blue-700 dark:bg-blue-500/10 dark:text-blue-300">
+                                              <CheckCircleIcon aria-hidden="true" className="h-3.5 w-3.5" />
+                                              {translate("Selected")}
+                                            </span>
+                                          ) : (
+                                            <button
+                                              type="button"
+                                              onClick={() => handleSelectVersion(activeScene.order, version.version_id)}
+                                              disabled={isBusy}
+                                              className={`${secondaryButtonClass} h-7 flex-none px-2.5`}
+                                            >
+                                              {isBusy ? translate("Selecting...") : translate("Use this version")}
+                                            </button>
+                                          )}
+                                        </div>
+                                        <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                                          {formatTimeDistance(version.created_at)}
+                                        </p>
+                                        {version.prompt ? (
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              setPromptPreview({
+                                                sceneLabel: activeScene.label,
+                                                versionLabel: version.label,
+                                                prompt: version.prompt ?? "",
+                                              })
+                                            }
+                                            className="mt-2 self-start text-xs font-medium text-blue-700 hover:underline dark:text-blue-300"
+                                          >
+                                            {translate("View system prompt")}
+                                          </button>
+                                        ) : null}
+                                      </li>
+                                    );
+                                  })}
+                                </ul>
+                              </section>
+                              ) : null}
+                            </>
+                          ) : (
+                            <p className="text-sm text-slate-500 dark:text-slate-400">
+                              {translate("Start a workflow before regenerating scenes.")}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  ) : null}
+
+                </div>
+              )}
+
+              {activeTab === "single" && singleJob && (
+                <div className="space-y-8">
+                  <DetailHeader
+                    title={singleJob.prompt?.trim() || `${translate("Single clip")} ${singleJob.job_id.slice(0, 8)}`}
+                    titleHint={singleJob.video_id ? `${translate("Video ID:")} ${singleJob.video_id}` : undefined}
+                    status={singleJob.status}
+                    language={language}
+                    facts={[
+                      getVideoProviderLabel(singleJob.video_provider || "sora2"),
+                      singleJob.resolution,
+                      `${singleJob.duration}${translate("s")}`,
+                    ]}
+                    timing={[
+                      translate("Started {time}").replace("{time}", formatShortDateTime(singleJob.started_at, language)),
+                      ...(formatElapsed(singleJob.started_at, singleJob.completed_at, language)
+                        ? [translate("Took {duration}").replace("{duration}", formatElapsed(singleJob.started_at, singleJob.completed_at, language) ?? "")]
+                        : []),
+                    ]}
+                    actions={
+                      <>
+                        {singleJob.prompt?.trim() ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPromptPreview({
+                                sceneLabel: translate("Single video prompt"),
+                                versionLabel: translate("Submitted prompt"),
+                                prompt: singleJob.prompt,
+                              })
+                            }
+                            className={secondaryButtonClass}
+                          >
+                            <DocumentTextIcon aria-hidden="true" className="h-4 w-4" />
+                            {translate("View prompt")}
+                          </button>
+                        ) : null}
+                        {singleVideoUrl ? (
+                          <a href={singleVideoUrl} download className={compactPrimaryButtonClass}>
+                            <ArrowDownTrayIcon aria-hidden="true" className="h-4 w-4" />
+                            {translate("Download MP4")}
+                          </a>
+                        ) : null}
+                      </>
+                    }
+                  />
+                  <JobProgress
+                    status={singleJob.status}
+                    percent={singleProgressPercent}
+                    error={singleJob.error}
+                    translate={translate}
+                  />
+
+                  {singleVideoUrl ? (
+                    <div className="mt-8 space-y-3">
+                      <h3 className="text-sm font-semibold text-zinc-600 dark:text-slate-300">{translate("Generated Video")}</h3>
+                      <video
+                        controls
+                        className="max-h-[360px] w-full rounded border border-slate-200 dark:border-slate-800 bg-black/60"
+                        src={singleVideoUrl}
+                      >
+                        {translate("Your browser does not support HTML5 video.")}
+                      </video>
+                      <a
+                        href={singleVideoUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-2 text-sm font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:text-slate-100"
+                      >
+                        <PlayCircleIcon className="h-4 w-4" />
+                        {translate("Open MP4 in new tab")}
+                      </a>
+                    </div>
+                  ) : (
+                    <div className="mt-8 flex h-40 items-center justify-center rounded border border-dashed border-slate-300 dark:border-slate-700 bg-slate-100/50 dark:bg-slate-100 dark:bg-slate-800/50 text-xs text-slate-500">
+                      {translate("Video pending...")}
+                    </div>
+                  )}
+
+                  {singleJob.video_id ? (
+                    <form className="mt-6 space-y-2" onSubmit={handleSingleRemixSubmit}>
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <h3 className="text-sm font-semibold text-zinc-600 dark:text-slate-300">{translate("Remix Single Video")}</h3>
+                        <span className="text-[11px] text-slate-500">
+                          {translate("Uses previous video ID:")} {singleJob.video_id}
+                        </span>
+                      </div>
+                      <textarea
+                        className="min-h-[80px] w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 focus:border-slate-500 focus:outline-none focus:ring-2 focus:ring-slate-800"
+                        placeholder={translate("Describe how you want to remix this clip...")}
+                        value={singleRemixPrompt}
+                        onChange={(event) => setSingleRemixPrompt(event.target.value)}
+                      />
+                      <div className="flex items-center justify-end">
+                        <button
+                          type="submit"
+                          disabled={singleRemixSubmitting}
+                          className="inline-flex items-center gap-2 rounded-md border border-slate-300 dark:border-slate-700 px-4 py-2 text-xs font-semibold text-slate-500 dark:text-slate-400 transition hover:border-slate-400 dark:border-slate-600 hover:text-slate-700 dark:text-slate-200 disabled:cursor-not-allowed disabled:opacity-60"
+                        >
+                          {singleRemixSubmitting ? (
+                            <ArrowPathIcon className="h-4 w-4 animate-spin" />
+                          ) : (
+                            <ArrowPathIcon className="h-4 w-4" />
+                          )}
+                          {translate("Remix Clip")}
+                        </button>
+                      </div>
+                    </form>
+                  ) : null}
+
+                  {singleJob.versions?.length ? (
+                    <div className="mt-8 space-y-3">
+                      <h3 className="text-sm font-semibold text-zinc-600 dark:text-slate-300">{translate("Versions")}</h3>
+                      <div className="space-y-3">
+                        {singleJob.versions.map((version) => {
+                          const versionVideoUrl = buildAssetUrl(apiBase, version.video_url);
+                          const isActive = version.version_id === singleJob.selected_version_id;
+                          return (
+                            <div
+                              key={version.version_id}
+                              className={`rounded border p-3 ${
+                                isActive ? "border-slate-400 dark:border-slate-600 bg-slate-100 dark:bg-slate-800" : "border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/30"
+                              }`}
+                            >
+                              <div className="flex items-start justify-between gap-3">
+                                <div>
+                                  <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">{version.label}</p>
+                                  <p className="text-xs text-slate-500">
+                                    {version.source} • {formatTimeDistance(version.created_at)}
+                                  </p>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => handleSelectSingleVersion(version.version_id)}
+                                  disabled={isActive || singleSelectionSubmitting[version.version_id]}
+                                  className={`rounded-md border px-3 py-1 text-xs font-semibold transition ${
+                                    isActive
+                                      ? "border-emerald-200 dark:border-emerald-900/50 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-400"
+                                      : "border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 hover:border-slate-400 dark:border-slate-600 hover:text-slate-700 dark:text-slate-200 disabled:opacity-60"
+                                  }`}
+                                >
+                                  {isActive
+                                    ? translate("Selected")
+                                    : singleSelectionSubmitting[version.version_id]
+                                      ? translate("Selecting...")
+                                      : translate("Use this version")}
+                                </button>
+                              </div>
+                              {versionVideoUrl ? (
+                                <video
+                                  key={`${version.version_id}-${versionVideoUrl}`}
+                                  controls
+                                  className="mt-2 max-h-48 w-full rounded-md border border-slate-200 dark:border-slate-800 bg-black/60"
+                                  src={versionVideoUrl}
+                                >
+                                  {translate("Version video unavailable.")}
+                                </video>
+                              ) : null}
+                              <p className="mt-2 text-[11px] text-slate-500">
+                                {translate("Azure video ID:")} {version.video_id ?? translate("Unavailable")}
+                              </p>
+                              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                                {translate("Prompt:")} <span className="font-mono text-[11px] text-slate-500">{version.prompt}</span>
+                              </p>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ) : null}
+
+                </div>
+              )}
+
+              {activeTab === "insight" && insightJob && (
+                <div className="space-y-8">
+                  <DetailHeader
+                    title={insightJob.filename}
+                    status={insightJob.status}
+                    language={language}
+                    facts={[translate("Azure Content Understanding"), ...(insightJob.content_type ? [insightJob.content_type] : [])]}
+                    timing={[
+                      translate("Started {time}").replace("{time}", formatShortDateTime(insightJob.started_at, language)),
+                      ...(formatElapsed(insightJob.started_at, insightJob.completed_at, language)
+                        ? [translate("Took {duration}").replace("{duration}", formatElapsed(insightJob.started_at, insightJob.completed_at, language) ?? "")]
+                        : []),
+                    ]}
+                    note={insightJob.notes}
+                  />
+                  <JobProgress
+                    status={insightJob.status}
+                    percent={insightProgressPercent}
+                    error={insightJob.error}
+                    translate={translate}
+                  />
+
+                  <div className="mt-8 space-y-3">
+                    <h3 className="text-sm font-semibold text-zinc-600 dark:text-slate-300">
+                      {translate("Result files")}
+                    </h3>
+                    {insightVideoUrl ? (
+                      <>
+                        <video
+                          controls
+                          className="max-h-[320px] w-full rounded border border-slate-200 dark:border-slate-800 bg-black/60"
+                          src={insightVideoUrl}
+                        >
+                          {translate("Your browser does not support HTML5 video.")}
+                        </video>
+                        <a
+                          href={insightVideoUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-2 text-sm font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:text-slate-100"
+                        >
+                          <PlayCircleIcon className="h-4 w-4" />
+                          {translate("Open analyzed video")}
+                        </a>
+                      </>
+                    ) : (
+                      <div className="flex h-32 items-center justify-center rounded border border-dashed border-slate-300 dark:border-slate-700 bg-slate-100/50 dark:bg-slate-800/30 text-xs text-slate-500">
+                        {translate("Video pending...")}
+                      </div>
+                    )}
+                    {insightResultUrl ? (
+                      <a
+                        href={insightResultUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-2 text-xs font-semibold text-slate-500 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100"
+                      >
+                        <DocumentTextIcon className="h-4 w-4" />
+                        {translate("Download JSON result")}
+                      </a>
+                    ) : (
+                      <p className="text-xs text-slate-500">{translate("JSON result unavailable.")}</p>
+                    )}
+                  </div>
+
+                  <div className="mt-8 flex flex-wrap items-center justify-between gap-3 rounded-md border border-slate-200 bg-white/60 px-4 py-3 text-sm dark:border-slate-800 dark:bg-slate-900/40">
+                    <div>
+                      <p className="font-semibold text-slate-700 dark:text-slate-200">{translate("Export insights JSON")}</p>
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                        {translate("Download processed insight data as JSON.")}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleExportInsight}
+                      className="inline-flex items-center gap-2 rounded-md border border-slate-300 bg-slate-100/70 px-3 py-1.5 text-xs font-semibold text-zinc-600 transition hover:border-slate-400 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800/60 dark:text-slate-300 dark:hover:text-white"
+                    >
+                      <ArrowDownTrayIcon className="h-4 w-4" />
+                      {translate("Export insights JSON")}
+                    </button>
+                  </div>
+
+                  <div className="mt-8 space-y-3">
+                    <h3 className="text-sm font-semibold text-zinc-600 dark:text-slate-300">
+                      {translate("Key frames")}
+                    </h3>
+                    {insightJob.key_frames?.length ? (
+                      <div className="overflow-x-auto">
+                        <table className="min-w-full divide-y divide-slate-200 dark:divide-slate-800 text-sm">
+                          <thead className="bg-slate-50 dark:bg-slate-800/50 text-[11px] uppercase tracking-wide text-slate-500">
+                            <tr>
+                              <th className="px-4 py-2 text-left">{translate("Timestamp")}</th>
+                              <th className="px-4 py-2 text-left">{translate("Summary")}</th>
+                              <th className="px-4 py-2 text-left">{translate("Confidence")}</th>
+                              <th className="px-4 py-2 text-left">{translate("Tags")}</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-200 dark:divide-slate-800 bg-white dark:bg-slate-900/40">
+                            {insightJob.key_frames.map((frame) => (
+                              <tr key={frame.frame_id ?? `${frame.timestamp}-${frame.description}`}>
+                                <td className="px-4 py-2 text-xs text-slate-500 dark:text-slate-400">{frame.timestamp ?? "—"}</td>
+                                <td className="px-4 py-2 text-xs text-slate-500 dark:text-slate-400">
+                                  {frame.description ?? "—"}
+                                </td>
+                                <td className="px-4 py-2 text-xs text-slate-500 dark:text-slate-400">
+                                  {frame.confidence != null ? `${Math.round(frame.confidence * 100)}%` : "—"}
+                                </td>
+                                <td className="px-4 py-2 text-xs text-slate-500 dark:text-slate-400">
+                                  {frame.tags?.length ? frame.tags.join(", ") : "—"}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    ) : (
+                      <p className="text-xs text-slate-500">{translate("No insights yet.")}</p>
+                    )}
+                  </div>
+
+                  <div className="mt-8 space-y-3">
+                    <h3 className="text-sm font-semibold text-zinc-600 dark:text-slate-300">
+                      {translate("Video segments")}
+                    </h3>
+                    {insightJob.segments?.length ? (
+                      <div className="overflow-x-auto">
+                        <table className="min-w-full divide-y divide-slate-200 dark:divide-slate-800 text-sm">
+                          <thead className="bg-slate-50 dark:bg-slate-800/50 text-[11px] uppercase tracking-wide text-slate-500">
+                            <tr>
+                              <th className="px-4 py-2 text-left">{translate("Start")}</th>
+                              <th className="px-4 py-2 text-left">{translate("Start frame")}</th>
+                              <th className="px-4 py-2 text-left">{translate("End")}</th>
+                              <th className="px-4 py-2 text-left">{translate("End frame")}</th>
+                              <th className="px-4 py-2 text-left">{translate("Summary")}</th>
+                              <th className="px-4 py-2 text-left">{translate("Tags")}</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-200 dark:divide-slate-800 bg-white dark:bg-slate-900/40">
+                            {insightJob.segments.map((segment) => {
+                              const startFrameUrl = buildAssetUrl(apiBase, segment.start_frame_url);
+                              const endFrameUrl = buildAssetUrl(apiBase, segment.end_frame_url);
+                              return (
+                                <tr key={segment.segment_id ?? `${segment.start}-${segment.end}`}>
+                                  <td className="px-4 py-2 text-xs text-slate-500 dark:text-slate-400">
+                                    {formatSegmentTimestampDisplay(segment.start_seconds, segment.start)}
+                                  </td>
+                                  <td className="px-4 py-2">
+                                    {startFrameUrl ? (
+                                      <button
+                                        type="button"
+                                        onClick={() => openInsightFrames(segment, 0)}
+                                        className="inline-flex cursor-zoom-in rounded border border-slate-200 dark:border-slate-700 shadow-sm"
+                                        title={translate("View full image")}
+                                      >
+                                        <Image
+                                          src={startFrameUrl}
+                                          alt={`${translate("Start frame")} ${segment.segment_id ?? ""}`}
+                                          width={120}
+                                          height={68}
+                                          className="h-16 w-24 object-cover"
+                                          unoptimized
+                                        />
+                                      </button>
+                                    ) : (
+                                      <span className="text-xs text-slate-400">—</span>
+                                    )}
+                                  </td>
+                                  <td className="px-4 py-2 text-xs text-slate-500 dark:text-slate-400">
+                                    {formatSegmentTimestampDisplay(segment.end_seconds, segment.end)}
+                                  </td>
+                                  <td className="px-4 py-2">
+                                    {endFrameUrl ? (
+                                      <button
+                                        type="button"
+                                        onClick={() => openInsightFrames(segment, 1)}
+                                        className="inline-flex cursor-zoom-in rounded border border-slate-200 dark:border-slate-700 shadow-sm"
+                                        title={translate("View full image")}
+                                      >
+                                        <Image
+                                          src={endFrameUrl}
+                                          alt={`${translate("End frame")} ${segment.segment_id ?? ""}`}
+                                          width={120}
+                                          height={68}
+                                          className="h-16 w-24 object-cover"
+                                          unoptimized
+                                        />
+                                      </button>
+                                    ) : (
+                                      <span className="text-xs text-slate-400">—</span>
+                                    )}
+                                  </td>
+                                  <td className="px-4 py-2 text-xs text-slate-500 dark:text-slate-400">
+                                    {segment.summary ?? segment.label ?? "—"}
+                                  </td>
+                                  <td className="px-4 py-2 text-xs text-slate-500 dark:text-slate-400">
+                                    {segment.tags?.length ? segment.tags.join(", ") : "—"}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    ) : (
+                      <p className="text-xs text-slate-500">{translate("No insights yet.")}</p>
+                    )}
+                  </div>
+
+                </div>
+              )}
+
+              {activeTab === "reproduce" && reproduceJob && (
+                <div className="space-y-8">
+                  <DetailHeader
+                    title={reproduceJob.filename}
+                    status={reproduceJob.status}
+                    language={language}
+                    facts={[
+                      getVideoProviderLabel(reproduceJob.video_provider ?? "kling"),
+                      reproduceJob.resolution,
+                      translate(getReferenceModeLabel(reproduceJob.reference_mode)),
+                      translate(getImageGeneratorLabel(reproduceJob.image_generation_backend)),
+                      translate(getSegmentationLabel(reproduceJob.segmentation_backend)),
+                      translate("{count} parallel renders").replace("{count}", String(reproduceJob.thread_count)),
+                    ]}
+                    timing={[
+                      translate("Started {time}").replace("{time}", formatShortDateTime(reproduceJob.started_at, language)),
+                      ...(formatElapsed(reproduceJob.started_at, reproduceJob.completed_at, language)
+                        ? [translate("Took {duration}").replace("{duration}", formatElapsed(reproduceJob.started_at, reproduceJob.completed_at, language) ?? "")]
+                        : []),
+                    ]}
+                    note={reproduceJob.notes}
+                    actions={
+                      reproduceFinalVideoUrl ? (
+                        <a href={reproduceFinalVideoUrl} download className={compactPrimaryButtonClass}>
+                          <ArrowDownTrayIcon aria-hidden="true" className="h-4 w-4" />
+                          {translate("Download MP4")}
+                        </a>
+                      ) : undefined
+                    }
+                  />
+                  <JobProgress
+                    status={reproduceJob.status}
+                    percent={reproduceProgressPercent}
+                    error={reproduceJob.error}
+                    translate={translate}
+                  />
+
+                  <div className="grid gap-4 lg:grid-cols-2">
+                    <div>
+                      <h4 className="text-sm font-semibold text-zinc-600 dark:text-slate-300">{translate("Uploaded video")}</h4>
+                      {reproduceSourceVideoUrl ? (
+                        <video
+                          controls
+                          className="mt-2 max-h-64 w-full rounded border border-slate-200 dark:border-slate-800 bg-black/60"
+                          src={reproduceSourceVideoUrl}
+                        >
+                          {translate("Your browser does not support HTML5 video.")}
+                        </video>
+                      ) : (
+                        <p className="mt-2 text-xs text-slate-500">{translate("Video pending...")}</p>
+                      )}
+                    </div>
+                    <div>
+                      <h4 className="text-sm font-semibold text-zinc-600 dark:text-slate-300">{translate("Merged video")}</h4>
+                      {reproduceFinalVideoUrl ? (
+                        <video
+                          controls
+                          className="mt-2 max-h-64 w-full rounded border border-slate-200 dark:border-slate-800 bg-black/60"
+                          src={reproduceFinalVideoUrl}
+                        >
+                          {translate("Your browser does not support HTML5 video.")}
+                        </video>
+                      ) : (
+                        <p className="mt-2 text-xs text-slate-500">{translate("Video pending...")}</p>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="space-y-4">
+                    <h4 className="text-sm font-semibold text-zinc-600 dark:text-slate-300">{translate("Video segments")}</h4>
+                    {reproduceJob.segments?.length ? (
+                      reproduceJob.segments.map((segment) => {
+                        const activeVersion =
+                          segment.versions.find((version) => version.version_id === segment.selected_version_id) ??
+                          segment.versions.at(-1);
+                        const originalSegmentUrl = buildAssetUrl(apiBase, segment.original_video_url);
+                        const klingSegmentUrl = buildAssetUrl(apiBase, activeVersion?.video_url);
+                        const startFrameUrl = buildAssetUrl(apiBase, segment.start_frame_url);
+                        const endFrameUrl = buildAssetUrl(apiBase, segment.end_frame_url);
+                        const stylizedStartFrameUrl = buildAssetUrl(apiBase, segment.stylized_start_frame_url);
+                        const stylizedEndFrameUrl = buildAssetUrl(apiBase, segment.stylized_end_frame_url);
+                        const stylizationDisabled = reproduceJob.image_generation_backend === "original";
+                        const useTailReference = reproduceJob.reference_mode !== "start_only";
+                        const framePreviews = stylizationDisabled
+                          ? [
+                              { key: "start", label: translate("Start frame"), url: startFrameUrl },
+                              ...(useTailReference
+                                ? [{ key: "end", label: translate("End frame"), url: endFrameUrl }]
+                                : []),
+                            ]
+                          : [
+                              { key: "start", label: translate("Start frame"), url: startFrameUrl },
+                              { key: "stylized-start", label: translate("Stylized start frame"), url: stylizedStartFrameUrl },
+                              ...(useTailReference
+                                ? [
+                                    { key: "end", label: translate("End frame"), url: endFrameUrl },
+                                    {
+                                      key: "stylized-end",
+                                      label: translate("Stylized end frame"),
+                                      url: stylizedEndFrameUrl,
+                                    },
+                                  ]
+                                : []),
+                            ];
+                        const promptValue = segmentPrompts[segment.order] ?? "";
+                        const isBusy = regeneratingSegment === segment.order;
+                        return (
+                          <div
+                            key={segment.order}
+                            className="rounded border border-slate-200 dark:border-slate-800 bg-white/80 dark:bg-slate-900/40 p-4 shadow-inner shadow-black/10"
+                          >
+                            <div className="flex flex-wrap items-start justify-between gap-3">
+                              <div>
+                                <h5 className="text-sm font-semibold text-slate-900 dark:text-slate-100">{segment.label}</h5>
+                                <p className="text-xs text-slate-500 dark:text-slate-400">
+                                  {formatSeconds(segment.start_seconds)} - {formatSeconds(segment.end_seconds)} · {formatSeconds(segment.duration_seconds)}
+                                </p>
+                              </div>
+                              <span className="rounded-full border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 px-2 py-0.5 text-[11px] uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                                {translate("Segment")} {segment.order}
+                              </span>
+                            </div>
+                            <p className="mt-3 text-sm text-zinc-600 dark:text-slate-300">{segment.description}</p>
+                            {segment.tags?.length ? (
+                              <p className="text-xs text-slate-500 dark:text-slate-400">{segment.tags.join(", ")}</p>
+                            ) : null}
+                            <div className="mt-3 grid gap-3 md:grid-cols-2">
+                              <div>
+                                <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{translate("Original segment")}</p>
+                                {originalSegmentUrl ? (
+                                  <video
+                                    controls
+                                    className="mt-1 max-h-48 w-full rounded border border-slate-200 dark:border-slate-800 bg-black/60"
+                                    src={originalSegmentUrl}
+                                  >
+                                    {translate("Version video unavailable.")}
+                                  </video>
+                                ) : (
+                                  <p className="mt-1 text-xs text-slate-500">{translate("Video pending...")}</p>
+                                )}
+                              </div>
+                              <div>
+                                <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{translate("Reproduced clip")}</p>
+                                {klingSegmentUrl ? (
+                                  <video
+                                    controls
+                                    className="mt-1 max-h-48 w-full rounded border border-slate-200 dark:border-slate-800 bg-black/60"
+                                    src={klingSegmentUrl}
+                                  >
+                                    {translate("Version video unavailable.")}
+                                  </video>
+                                ) : (
+                                  <p className="mt-1 text-xs text-slate-500">{translate("Video pending...")}</p>
+                                )}
+                              </div>
+                            </div>
+                            <div className="mt-3 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+                              {framePreviews.map((frame) => (
+                                <div key={`${segment.order}-${frame.key}`}>
+                                  <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{frame.label}</p>
+                                  {frame.url ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const images = framePreviews
+                                          .filter((item) => item.url)
+                                          .map((item) => ({ src: item.url as string, label: `${segment.label} · ${item.label}` }));
+                                        setLightbox({ images, index: Math.max(0, images.findIndex((image) => image.src === frame.url)) });
+                                      }}
+                                      title={translate("View full image")}
+                                      className="mt-1 block w-full cursor-zoom-in rounded focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-600"
+                                    >
+                                      <Image
+                                        src={frame.url}
+                                        alt={`${segment.label} ${frame.label}`}
+                                        width={320}
+                                        height={180}
+                                        unoptimized
+                                        className="h-28 w-full rounded object-cover"
+                                      />
+                                    </button>
+                                  ) : (
+                                    <p className="mt-1 text-xs text-slate-500">{translate("Image pending...")}</p>
+                                  )}
+                                </div>
+                              ))}
+                            </div>
+                            <div className="mt-4 space-y-2">
+                              <textarea
+                                className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 px-3 py-2 text-xs text-slate-900 dark:text-slate-100 focus:border-slate-500 focus:outline-none focus:ring-2 focus:ring-slate-800"
+                                value={promptValue}
+                                onChange={(event) => handleSegmentPromptChange(segment.order, event.target.value)}
+                              />
+                              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                                <span>
+                                  {translate("Status")}: {translate(segment.status)}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => handleSegmentRegenerate(segment.order)}
+                                  disabled={isBusy}
+                                  className="inline-flex items-center gap-1 rounded-md border border-slate-300 dark:border-slate-700 px-3 py-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400 transition hover:border-slate-400 dark:border-slate-600 hover:text-slate-700 dark:text-slate-200 disabled:cursor-not-allowed disabled:opacity-60"
+                                >
+                                  {isBusy ? <ArrowPathIcon className="h-3.5 w-3.5 animate-spin" /> : <ArrowPathIcon className="h-3.5 w-3.5" />}
+                                  {translate("Regenerate segment")}
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })
+                    ) : (
+                      <p className="text-xs text-slate-500">{translate("No insights yet.")}</p>
+                    )}
+                  </div>
+
+                </div>
+              )}
+              </>
+            ) : (
+              <p className="text-sm text-slate-500">{translate("Select a job from the list to see its details.")}</p>
+            )}
+          </section>
+          ) : null}
         </div>
 
         {/* Modals */}
+        <ImageLightbox
+          images={lightbox?.images ?? []}
+          index={lightbox ? lightbox.index : null}
+          onClose={() => setLightbox(null)}
+          onIndexChange={(index) => setLightbox((current) => (current ? { ...current, index } : current))}
+          translate={translate}
+        />
         <Modal isOpen={isCreateWorkflowModalOpen} onClose={() => setIsCreateWorkflowModalOpen(false)} title={translate("Start Workflow")}>
           {combinedError && (
             <div className="mb-4 flex items-start gap-3 rounded border border-rose-200 dark:border-rose-900/50 bg-rose-50 dark:bg-rose-950/30 px-4 py-3 text-sm text-rose-400 shadow-md shadow-rose-900/20">
@@ -2890,1402 +4196,6 @@ export default function Home() {
           </form>
         </Modal>
 
-        <Modal isOpen={isJobDetailModalOpen} onClose={() => setIsJobDetailModalOpen(false)} title={translate("Job Details")} maxWidth="max-w-[95vw]">
-          {activeTab === "combined" && job && (
-            <div className="space-y-8">
-              <div className="flex flex-wrap items-start justify-between gap-4">
-                <div>
-                  <h2 className="flex items-center gap-2 text-lg font-semibold text-slate-900 dark:text-slate-100">
-                    <FilmIcon className="h-5 w-5 text-slate-500 dark:text-slate-400" />
-                    {translate("Workflow Status")}
-                  </h2>
-                  <p className="text-xs uppercase tracking-wide text-slate-500">
-                    {translate("Mode:")} {translate(job.generation_mode === "sequence" ? "Sequence" : "Parallel")}
-                  </p>
-                  <p className="text-xs uppercase tracking-wide text-slate-500">
-                    {translate("Video backend")}: {(job.video_provider ?? translate("Unknown")).toUpperCase()}
-                  </p>
-                </div>
-                <div className="flex flex-col gap-2">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className={`text-xs font-semibold uppercase tracking-wide ${currentStatusToken.className}`}>{currentStatusToken.label}</span>
-                    {job.script?.trim() ? (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setPromptPreview({
-                            sceneLabel: translate("Workflow prompt"),
-                            versionLabel: translate("Storyboard Script"),
-                            prompt: job.script ?? "",
-                          })
-                        }
-                        className="inline-flex items-center gap-2 rounded-md border border-slate-300 dark:border-slate-700 px-3 py-1 text-[11px] font-semibold text-zinc-600 dark:text-slate-300 transition hover:border-slate-400 dark:border-slate-600 hover:text-slate-800 dark:hover:text-slate-100"
-                      >
-                        <DocumentTextIcon className="h-4 w-4" />
-                        {translate("View input prompt")}
-                      </button>
-                    ) : null}
-                    <button
-                      type="button"
-                      onClick={handleDownloadWorkflowAssets}
-                      disabled={!job?.job_id || isDownloadingAssets}
-                      className="inline-flex items-center gap-2 rounded-md border border-slate-300 dark:border-slate-700 px-3 py-1 text-[11px] font-semibold text-zinc-600 dark:text-slate-300 transition hover:border-slate-400 dark:border-slate-600 hover:text-slate-800 dark:hover:text-slate-100 disabled:cursor-not-allowed disabled:opacity-60"
-                    >
-                      {isDownloadingAssets ? (
-                        <ArrowPathIcon className="h-4 w-4 animate-spin" />
-                      ) : (
-                        <ArrowDownTrayIcon className="h-4 w-4" />
-                      )}
-                      {translate(isDownloadingAssets ? "Preparing ZIP..." : "Download scene assets")}
-                    </button>
-                  </div>
-                  {assetDownloadError ? (
-                    <p className="text-[11px] text-rose-500">{translate(assetDownloadError)}</p>
-                  ) : null}
-                </div>
-              </div>
-
-              <div className="mt-6">
-                <WorkflowProgress job={job} language={language} />
-              </div>
-
-              <dl className="mt-6 grid gap-4 text-sm text-slate-500 dark:text-slate-400 sm:grid-cols-3">
-                <div>
-                  <dt className="text-xs uppercase tracking-wide text-slate-500">{translate("Started")}</dt>
-                  <dd className="mt-1 text-zinc-600 dark:text-slate-300">{formatTimeDistance(job.started_at)}</dd>
-                </div>
-                <div>
-                  <dt className="text-xs uppercase tracking-wide text-slate-500">{translate("Completed")}</dt>
-                  <dd className="mt-1 text-zinc-600 dark:text-slate-300">{job.completed_at ? formatTimeDistance(job.completed_at) : "—"}</dd>
-                </div>
-                <div>
-                  <dt className="text-xs uppercase tracking-wide text-slate-500">{translate("Resolution")}</dt>
-                  <dd className="mt-1 text-zinc-600 dark:text-slate-300">{job.resolution}</dd>
-                </div>
-              </dl>
-
-              {hasScenes && (
-                <div className="mt-8 space-y-3">
-                  <div className="flex items-center justify-between gap-3">
-                    <h3 className="text-sm font-semibold text-zinc-600 dark:text-slate-300">{translate("Final Video")}</h3>
-                    <button
-                      type="button"
-                      onClick={handleRecompose}
-                      disabled={!canRecompose || isRecomposing}
-                      className="inline-flex items-center gap-2 rounded-md border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-xs font-semibold text-zinc-600 dark:text-slate-300 transition hover:border-slate-400 dark:border-slate-600 disabled:cursor-not-allowed disabled:opacity-60"
-                    >
-                      {isRecomposing ? <ArrowPathIcon className="h-4 w-4 animate-spin" /> : <ArrowPathIcon className="h-4 w-4" />}
-                      {translate(finalVideoUrl ? "Regenerate Final Video" : "Compose Available Scenes")}
-                    </button>
-                  </div>
-                  {finalVideoUrl ? (
-                    <>
-                      <div className="flex justify-center rounded-xl bg-slate-50 p-4 dark:bg-slate-950/40">
-                        <VideoFrame
-                          key={finalVideoUrl}
-                          src={finalVideoUrl}
-                          initialRatio={jobAspectRatio}
-                          fit={isPortraitJob ? "height" : "width"}
-                          sizeClass={isPortraitJob ? "h-[min(70vh,720px)]" : "max-w-5xl"}
-                          fallbackText={translate("Your browser does not support HTML5 video.")}
-                        />
-                      </div>
-                      <a
-                        href={finalVideoUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-2 text-sm font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:text-slate-100"
-                      >
-                        <PlayCircleIcon className="h-4 w-4" />
-                        {translate("Open MP4 in new tab")}
-                      </a>
-                    </>
-                  ) : null}
-                </div>
-              )}
-
-              {job.scenes?.length ? (
-                <div className="mt-8">
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                      <h2 className="flex items-center gap-2 text-lg font-semibold text-slate-900 dark:text-slate-100">
-                        <PlayCircleIcon className="h-5 w-5 text-slate-500 dark:text-slate-400" />
-                        {translate("Scene Renders")}
-                      </h2>
-                      <p className="text-xs text-slate-500 dark:text-slate-400">
-                        {translate("Scenes this workflow")}: {job.scenes.length}
-                      </p>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
-                      {[
-                        job.resolution,
-                        translate(job.generation_mode === "sequence" ? "Sequence" : "Parallel"),
-                        translate(showAiFirstFrames ? "AI start stills enabled" : "No AI first frames"),
-                      ].map((tag) => (
-                        <span
-                          key={tag}
-                          className="rounded-full border border-slate-200 bg-white px-2.5 py-0.5 dark:border-slate-700 dark:bg-slate-900"
-                        >
-                          {tag}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                  <div className="mt-5 grid gap-6 lg:grid-cols-[300px_minmax(0,1fr)]">
-                    <nav
-                      aria-label={translate("Scenes")}
-                      className="max-h-[80vh] overflow-y-auto rounded-xl border border-slate-200 bg-white p-2 dark:border-slate-800 dark:bg-slate-900"
-                    >
-                      <p className="px-2 pb-2 pt-1 text-xs font-medium text-slate-500 dark:text-slate-400">
-                        {translate("Scenes")} ({job.scenes.length})
-                      </p>
-                      <ul className="space-y-1">
-                        {job.scenes.map((scene) => {
-                          const versions = scene.versions ?? [];
-                          const selectedVersion =
-                            versions.find((version) => version.version_id === scene.selected_version_id) ??
-                            versions[0];
-                          const previewUrl = buildAssetUrl(
-                            apiBase,
-                            showSequenceReferences
-                              ? scene.last_frame_url ?? selectedVersion?.last_frame_url
-                              : scene.first_frame_url ??
-                                selectedVersion?.first_frame_url ??
-                                selectedVersion?.last_frame_url,
-                          );
-                          const isActive = activeScene?.order === scene.order;
-                          const isFailed = selectedVersion?.source === "failed";
-                          const isRegenerating = Boolean(sceneRegenerating[scene.order]);
-                          const thumbSize = isPortraitJob ? "h-20" : "h-14";
-                          return (
-                            <li key={scene.order}>
-                              <button
-                                type="button"
-                                onClick={() => setActiveSceneOrder(scene.order)}
-                                aria-current={isActive ? "true" : undefined}
-                                className={`flex w-full items-center gap-3 rounded-lg p-2 text-left transition focus-visible:outline-2 focus-visible:outline-blue-600 ${
-                                  isActive
-                                    ? "bg-blue-50 ring-1 ring-blue-600/25 dark:bg-blue-500/10 dark:ring-blue-400/30"
-                                    : "hover:bg-slate-50 dark:hover:bg-slate-800/60"
-                                }`}
-                              >
-                                <div className="flex-none">
-                                  {previewUrl ? (
-                                    <ImageFrame
-                                      src={previewUrl}
-                                      alt={`${scene.label} ${translate("First frame")}`}
-                                      initialRatio={jobAspectRatio}
-                                      fit="height"
-                                      sizeClass={thumbSize}
-                                    />
-                                  ) : (
-                                    <div
-                                      style={{ aspectRatio: String(jobAspectRatio) }}
-                                      className={`${thumbSize} rounded-lg border border-dashed border-slate-300 dark:border-slate-700`}
-                                    />
-                                  )}
-                                </div>
-                                <div className="min-w-0 flex-1">
-                                  <p className="truncate text-sm font-medium text-slate-900 dark:text-slate-100">
-                                    {scene.label}
-                                  </p>
-                                  <p className="mt-1 flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-                                    <span>{scene.duration_seconds}s</span>
-                                    <span>v{versions.length}</span>
-                                    {isFailed ? (
-                                      <span className="font-medium text-rose-600 dark:text-rose-400">{translate("Failed")}</span>
-                                    ) : null}
-                                    {isRegenerating ? (
-                                      <ArrowPathIcon aria-hidden="true" className="h-3.5 w-3.5 animate-spin text-blue-600" />
-                                    ) : null}
-                                  </p>
-                                </div>
-                              </button>
-                            </li>
-                          );
-                        })}
-                      </ul>
-                    </nav>
-
-                    <div className="max-h-[80vh] min-w-0 space-y-6 overflow-y-auto rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-                      {activeScene ? (
-                        <>
-                          <div className="flex flex-wrap items-start justify-between gap-3">
-                            <div className="min-w-0">
-                              <h3 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
-                                {activeScene.label}
-                              </h3>
-                              <p className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
-                                <span>
-                                  {translate("Scene duration")}: {activeScene.duration_seconds} {translate("seconds")}
-                                </span>
-                                <span>
-                                  {translate("Versions")}: {activeSceneVersions.length}
-                                </span>
-                                {activeSceneSelectedVersion ? (
-                                  <span>
-                                    {translate("Selected")}: {activeSceneSelectedVersion.label},{" "}
-                                    {formatTimeDistance(activeSceneSelectedVersion.created_at)}
-                                  </span>
-                                ) : null}
-                                {activeSceneSelectedVersion?.video_id ? (
-                                  <span className="max-w-full truncate">
-                                    {translate("Video ID:")} {activeSceneSelectedVersion.video_id}
-                                  </span>
-                                ) : null}
-                              </p>
-                            </div>
-                            {activeSceneSelectedVersion?.prompt ? (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setPromptPreview({
-                                    sceneLabel: activeScene.label,
-                                    versionLabel: activeSceneSelectedVersion.label,
-                                    prompt: activeSceneSelectedVersion.prompt ?? "",
-                                  })
-                                }
-                                className={secondaryButtonClass}
-                              >
-                                <DocumentTextIcon className="h-4 w-4" />
-                                {translate("View system prompt")}
-                              </button>
-                            ) : null}
-                          </div>
-
-                          {activeSceneFailure ? (
-                            <div className="flex items-start gap-2.5 rounded-lg bg-rose-50 px-3.5 py-3 dark:bg-rose-500/10">
-                              <ExclamationTriangleIcon className="mt-0.5 h-4 w-4 flex-none text-rose-600 dark:text-rose-400" />
-                              <div className="min-w-0">
-                                <p className="text-sm font-medium text-rose-700 dark:text-rose-300">
-                                  {translate(
-                                    activeSceneFailure === activeSceneSelectedVersion
-                                      ? "Scene generation failed"
-                                      : "Last regeneration failed",
-                                  )}
-                                </p>
-                                <p className="break-words text-xs text-rose-600 dark:text-rose-300">
-                                  {activeSceneFailure.error ??
-                                    translate("Generation blocked. Update the prompt and regenerate this scene.")}
-                                </p>
-                              </div>
-                            </div>
-                          ) : null}
-
-                          {sceneRegenerating[activeScene.order] ? (
-                            <div className="flex items-center gap-2.5 rounded-lg bg-blue-50 px-3.5 py-3 text-sm text-blue-700 dark:bg-blue-500/10 dark:text-blue-300">
-                              <ArrowPathIcon className="h-4 w-4 flex-none animate-spin" />
-                              <span className="font-medium">{translate("Scene regeneration in progress")}</span>
-                              <span className="text-blue-600/80 dark:text-blue-300/80">{translate("Awaiting version refresh...")}</span>
-                            </div>
-                          ) : null}
-
-                          <div
-                            className={`grid gap-6 ${
-                              isPortraitJob
-                                ? "lg:grid-cols-[auto_minmax(0,1fr)]"
-                                : "xl:grid-cols-[minmax(0,3fr)_minmax(320px,2fr)]"
-                            }`}
-                          >
-                            <div className="min-w-0">
-                              {activeSceneVideoUrl ? (
-                                <VideoFrame
-                                  key={`${activeSceneSelectedVersion?.version_id ?? "scene"}-${activeSceneVideoUrl}`}
-                                  src={activeSceneVideoUrl}
-                                  initialRatio={jobAspectRatio}
-                                  fit={isPortraitJob ? "height" : "width"}
-                                  sizeClass={isPortraitJob ? "h-[min(64vh,600px)] min-h-[320px]" : ""}
-                                  fallbackText={translate("Version video unavailable.")}
-                                />
-                              ) : (
-                                <div
-                                  style={{ aspectRatio: String(jobAspectRatio) }}
-                                  className={`flex items-center justify-center rounded-lg border border-dashed border-slate-300 text-sm text-slate-500 dark:border-slate-700 dark:text-slate-400 ${
-                                    isPortraitJob ? "h-[min(64vh,600px)] min-h-[320px]" : "w-full"
-                                  }`}
-                                >
-                                  {translate("Video pending...")}
-                                </div>
-                              )}
-                            </div>
-
-                            <div className="min-w-0 space-y-6">
-                              <Field label={translate("Edit prompt before regenerating")} htmlFor="scene-prompt-edit">
-                                <textarea
-                                  id="scene-prompt-edit"
-                                  className={`${inputClass} min-h-[200px] resize-y py-2.5 leading-6`}
-                                  value={
-                                    scenePromptEdits[activeScene.order] ??
-                                    activeSceneSelectedVersion?.prompt ??
-                                    ""
-                                  }
-                                  onChange={(event) =>
-                                    setScenePromptEdits((prev) => ({
-                                      ...prev,
-                                      [activeScene.order]: event.target.value,
-                                    }))
-                                  }
-                                  placeholder={translate("Edit prompt before regenerating")}
-                                />
-                              </Field>
-                              <div className="-mt-3 flex flex-wrap items-center justify-end gap-2">
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    handleCopyPrompt(
-                                      scenePromptEdits[activeScene.order] ??
-                                        activeSceneSelectedVersion?.prompt ??
-                                        "",
-                                    )
-                                  }
-                                  className={secondaryButtonClass}
-                                >
-                                  <DocumentTextIcon className="h-4 w-4" />
-                                  {translate("Copy prompt")}
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    handleRegenerateScene(
-                                      activeScene.order,
-                                      scenePromptEdits[activeScene.order] ??
-                                        activeSceneSelectedVersion?.prompt ??
-                                        "",
-                                    )
-                                  }
-                                  disabled={Boolean(sceneRegenerating[activeScene.order])}
-                                  className={`${primaryButtonClass} h-8 px-3 text-xs`}
-                                >
-                                  <ArrowPathIcon
-                                    className={`h-4 w-4 ${sceneRegenerating[activeScene.order] ? "animate-spin" : ""}`}
-                                  />
-                                  {sceneRegenerating[activeScene.order]
-                                    ? translate("Regenerating...")
-                                    : translate("Regenerate Scene")}
-                                </button>
-                              </div>
-
-                              {job.video_provider === "sora2" ? (
-                                <form
-                                  className="space-y-3 border-t border-slate-200 pt-5 dark:border-slate-800"
-                                  onSubmit={(event) => handleRemixSubmit(event, activeScene.order)}
-                                >
-                                  <Field
-                                    label={translate("Remix prompt")}
-                                    htmlFor="scene-remix-prompt"
-                                    hint={
-                                      <>
-                                        {translate("Uses previous video ID:")}{" "}
-                                        {activeSceneSelectedVersion?.video_id ?? translate("Unavailable")}
-                                      </>
-                                    }
-                                  >
-                                    <textarea
-                                      id="scene-remix-prompt"
-                                      className={`${inputClass} min-h-[96px] resize-y py-2.5 leading-6`}
-                                      placeholder={translate("Describe how you want to remix this scene...")}
-                                      value={remixPrompts[activeScene.order] ?? ""}
-                                      onChange={(event) =>
-                                        setRemixPrompts((prev) => ({
-                                          ...prev,
-                                          [activeScene.order]: event.target.value,
-                                        }))
-                                      }
-                                    />
-                                  </Field>
-                                  <div className="flex justify-end">
-                                    <button
-                                      type="submit"
-                                      disabled={
-                                        !activeSceneSelectedVersion?.video_id || remixSubmitting[activeScene.order]
-                                      }
-                                      className={secondaryButtonClass}
-                                    >
-                                      <ArrowPathIcon
-                                        className={`h-4 w-4 ${remixSubmitting[activeScene.order] ? "animate-spin" : ""}`}
-                                      />
-                                      {translate("Remix Scene")}
-                                    </button>
-                                  </div>
-                                </form>
-                              ) : null}
-                            </div>
-                          </div>
-
-                          {characterRefUrls.length || activeSceneFirstFrameUrl || activeSceneLastFrameUrl ? (
-                            <section className="border-t border-slate-200 pt-5 dark:border-slate-800">
-                              <h4 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                                {translate("Scene materials")}
-                              </h4>
-                              <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                                {translate("The images this clip was generated from. Click one to open it full size.")}
-                              </p>
-                              <div className="mt-4 flex flex-wrap items-start gap-x-8 gap-y-5">
-                                {characterRefUrls.length ? (
-                                  <MaterialGroup
-                                    title={translate("Character references")}
-                                    initialRatio={jobAspectRatio}
-                                    sizeClass={isPortraitJob ? "h-40" : "h-28"}
-                                    items={characterRefUrls.map((url, index) => ({
-                                      key: url,
-                                      src: url,
-                                      label: `${translate("Character references")} ${index + 1}`,
-                                      alt: `${translate("Character references")} ${index + 1}`,
-                                    }))}
-                                  />
-                                ) : null}
-                                {activeSceneFirstFrameUrl ? (
-                                  <MaterialGroup
-                                    title={translate("First frame")}
-                                    initialRatio={jobAspectRatio}
-                                    sizeClass={isPortraitJob ? "h-40" : "h-28"}
-                                    items={[
-                                      {
-                                        key: activeSceneFirstFrameUrl,
-                                        src: activeSceneFirstFrameUrl,
-                                        label: translate("First frame"),
-                                        alt: `${activeScene.label} ${translate("First frame")}`,
-                                      },
-                                    ]}
-                                  />
-                                ) : null}
-                                {activeSceneLastFrameUrl ? (
-                                  <MaterialGroup
-                                    title={translate("Last frame reference")}
-                                    initialRatio={jobAspectRatio}
-                                    sizeClass={isPortraitJob ? "h-40" : "h-28"}
-                                    items={[
-                                      {
-                                        key: activeSceneLastFrameUrl,
-                                        src: activeSceneLastFrameUrl,
-                                        label: translate("Last frame reference"),
-                                        alt: `${activeScene.label} ${translate("Last frame reference")}`,
-                                      },
-                                    ]}
-                                  />
-                                ) : null}
-                              </div>
-                            </section>
-                          ) : null}
-
-                          <section className="border-t border-slate-200 pt-5 dark:border-slate-800">
-                            <h4 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                              {translate("Versions")}{" "}
-                              <span className="font-normal text-slate-500 dark:text-slate-400">({activeSceneVersions.length})</span>
-                            </h4>
-                            <ul className="mt-4 flex gap-3 overflow-x-auto pb-2">
-                              {activeSceneVersions.map((version) => {
-                                const versionVideoUrl = buildAssetUrl(apiBase, version.video_url);
-                                const isActiveVersion = version.version_id === activeScene?.selected_version_id;
-                                const isBusy = Boolean(selectionSubmitting[version.version_id]);
-                                const versionMediaSize = isPortraitJob ? "h-56" : "h-32";
-                                return (
-                                  <li
-                                    key={version.version_id}
-                                    className={`flex w-min min-w-[220px] flex-none flex-col rounded-xl border bg-white p-3 dark:bg-slate-900 ${
-                                      isActiveVersion
-                                        ? "border-blue-600 ring-2 ring-blue-600/15 dark:border-blue-500"
-                                        : "border-slate-200 dark:border-slate-800"
-                                    }`}
-                                  >
-                                    <div className="flex justify-center rounded-lg bg-slate-50 dark:bg-slate-950/40">
-                                      {versionVideoUrl ? (
-                                        <VideoFrame
-                                          key={`${version.version_id}-${versionVideoUrl}`}
-                                          src={versionVideoUrl}
-                                          initialRatio={jobAspectRatio}
-                                          fit="height"
-                                          sizeClass={versionMediaSize}
-                                          fallbackText={translate("Version video unavailable.")}
-                                        />
-                                      ) : (
-                                        <div
-                                          className={`flex ${versionMediaSize} items-center justify-center px-4 text-xs text-slate-500 dark:text-slate-400`}
-                                        >
-                                          {translate("Video unavailable.")}
-                                        </div>
-                                      )}
-                                    </div>
-                                    <div className="mt-3 flex items-center justify-between gap-3">
-                                      <p className="min-w-0 truncate text-sm font-medium text-slate-900 dark:text-slate-100">
-                                        {version.label}
-                                      </p>
-                                      {isActiveVersion ? (
-                                        <span className="inline-flex flex-none items-center gap-1 rounded-full bg-blue-50 px-2 py-0.5 text-xs font-medium text-blue-700 dark:bg-blue-500/10 dark:text-blue-300">
-                                          <CheckCircleIcon aria-hidden="true" className="h-3.5 w-3.5" />
-                                          {translate("Selected")}
-                                        </span>
-                                      ) : (
-                                        <button
-                                          type="button"
-                                          onClick={() => handleSelectVersion(activeScene.order, version.version_id)}
-                                          disabled={isBusy}
-                                          className={`${secondaryButtonClass} h-7 flex-none px-2.5`}
-                                        >
-                                          {isBusy ? translate("Selecting...") : translate("Use this version")}
-                                        </button>
-                                      )}
-                                    </div>
-                                    <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                                      {formatTimeDistance(version.created_at)}
-                                    </p>
-                                    {version.prompt ? (
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          setPromptPreview({
-                                            sceneLabel: activeScene.label,
-                                            versionLabel: version.label,
-                                            prompt: version.prompt ?? "",
-                                          })
-                                        }
-                                        className="mt-2 self-start text-xs font-medium text-blue-700 hover:underline dark:text-blue-300"
-                                      >
-                                        {translate("View system prompt")}
-                                      </button>
-                                    ) : null}
-                                  </li>
-                                );
-                              })}
-                            </ul>
-                          </section>
-                        </>
-                      ) : (
-                        <p className="text-sm text-slate-500 dark:text-slate-400">
-                          {translate("Start a workflow before regenerating scenes.")}
-                        </p>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              ) : null}
-
-              {job.messages?.length ? (
-                <details className="group mt-8">
-                  <summary className="flex cursor-pointer items-center gap-2 text-lg font-semibold text-slate-900 dark:text-slate-100 list-none">
-                    <ClockIcon className="h-5 w-5 text-slate-500 dark:text-slate-400" />
-                    {translate("Workflow Timeline")}
-                    <div className="ml-auto text-xs font-normal text-slate-500">
-                      <span className="group-open:hidden">Show</span>
-                      <span className="hidden group-open:inline">Hide</span>
-                    </div>
-                  </summary>
-                  <ol className="mt-4 space-y-2 max-h-60 overflow-y-auto pr-2">
-                    {job.messages.map((message, index) => {
-                      const Icon = stageIcons[message.stage.toLowerCase()] ?? ArrowPathIcon;
-                      return (
-                        <li
-                          key={`${message.timestamp}-${index}`}
-                          className="relative flex gap-3 rounded border border-slate-200 dark:border-slate-800 bg-white/80 dark:bg-slate-900/50 p-2 shadow-inner shadow-black/20"
-                        >
-                          <div className="relative mt-0.5 flex h-7 w-7 items-center justify-center rounded-full border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800">
-                            <Icon className="h-4 w-4 text-zinc-600 dark:text-slate-400" />
-                          </div>
-                          <div>
-                            <p className="text-sm text-zinc-600 dark:text-slate-300">{message.text}</p>
-                            <p className="text-xs text-slate-500">
-                              {formatTimestamp(message.timestamp)} · {stageLabel(message.stage, language)}
-                            </p>
-                          </div>
-                        </li>
-                      );
-                    })}
-                  </ol>
-                </details>
-              ) : null}
-            </div>
-          )}
-
-          {activeTab === "single" && singleJob && (
-            <div className="space-y-8">
-              <div className="flex flex-wrap items-start justify-between gap-4">
-                <div>
-                  <h2 className="flex items-center gap-2 text-lg font-semibold text-slate-900 dark:text-slate-100">
-                    <FilmIcon className="h-5 w-5 text-slate-500 dark:text-slate-400" />
-                    {translate("Single Video Status")}
-                  </h2>
-                  <p className="text-xs uppercase tracking-wide text-slate-500">
-                    {translate("Video backend")}: {(singleJob.video_provider ?? translate("Unknown")).toUpperCase()}
-                  </p>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className={`text-xs font-semibold uppercase tracking-wide ${singleStatusToken.className}`}>{singleStatusToken.label}</span>
-                  {singleJob.prompt?.trim() ? (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setPromptPreview({
-                          sceneLabel: translate("Single video prompt"),
-                          versionLabel: translate("Submitted prompt"),
-                          prompt: singleJob.prompt,
-                        })
-                      }
-                      className="inline-flex items-center gap-2 rounded-md border border-slate-300 dark:border-slate-700 px-3 py-1 text-[11px] font-semibold text-zinc-600 dark:text-slate-300 transition hover:border-slate-400 dark:border-slate-600 hover:text-slate-800 dark:hover:text-slate-100"
-                    >
-                      <DocumentTextIcon className="h-4 w-4" />
-                      {translate("View input prompt")}
-                    </button>
-                  ) : null}
-                </div>
-              </div>
-
-              <div className="mt-6 space-y-3">
-                <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-                  <span>{translate("Progress")}</span>
-                  <span>{singleProgressPercent}%</span>
-                </div>
-                <div className="h-2.5 overflow-hidden rounded-full border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800">
-                  <div
-                    className="h-full rounded-full bg-slate-500 dark:bg-slate-200 transition-[width] duration-500 ease-out"
-                    style={{ width: `${singleProgressPercent}%` }}
-                  />
-                </div>
-                {singleJob.error && (
-                  <div className="flex items-center gap-2 rounded-md border border-rose-200 dark:border-rose-900/50 bg-rose-50 dark:bg-rose-950/30 px-3 py-2 text-xs text-rose-400">
-                    <ExclamationTriangleIcon className="h-4 w-4" />
-                    {singleJob.error}
-                  </div>
-                )}
-              </div>
-
-              <dl className="mt-6 grid gap-4 text-sm text-slate-500 dark:text-slate-400 sm:grid-cols-2 md:grid-cols-5">
-                <div>
-                  <dt className="text-xs uppercase tracking-wide text-slate-500">{translate("Started")}</dt>
-                  <dd className="mt-1 text-zinc-600 dark:text-slate-300">{formatTimeDistance(singleJob.started_at)}</dd>
-                </div>
-                <div>
-                  <dt className="text-xs uppercase tracking-wide text-slate-500">{translate("Completed")}</dt>
-                  <dd className="mt-1 text-zinc-600 dark:text-slate-300">{singleJob.completed_at ? formatTimeDistance(singleJob.completed_at) : "—"}</dd>
-                </div>
-                <div>
-                  <dt className="text-xs uppercase tracking-wide text-slate-500">{translate("Resolution")}</dt>
-                  <dd className="mt-1 text-zinc-600 dark:text-slate-300">{singleJob.resolution}</dd>
-                </div>
-                <div>
-                  <dt className="text-xs uppercase tracking-wide text-slate-500">{translate("Duration")}</dt>
-                  <dd className="mt-1 text-zinc-600 dark:text-slate-300">
-                    {singleJob.duration}
-                    {translate("s")}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-xs uppercase tracking-wide text-slate-500">{translate("Azure video ID:")}</dt>
-                  <dd className="mt-1 text-zinc-600 dark:text-slate-300">{singleJob.video_id ?? translate("Unavailable")}</dd>
-                </div>
-              </dl>
-
-              {singleVideoUrl ? (
-                <div className="mt-8 space-y-3">
-                  <h3 className="text-sm font-semibold text-zinc-600 dark:text-slate-300">{translate("Generated Video")}</h3>
-                  <video
-                    controls
-                    className="max-h-[360px] w-full rounded border border-slate-200 dark:border-slate-800 bg-black/60"
-                    src={singleVideoUrl}
-                  >
-                    {translate("Your browser does not support HTML5 video.")}
-                  </video>
-                  <a
-                    href={singleVideoUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-2 text-sm font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:text-slate-100"
-                  >
-                    <PlayCircleIcon className="h-4 w-4" />
-                    {translate("Open MP4 in new tab")}
-                  </a>
-                </div>
-              ) : (
-                <div className="mt-8 flex h-40 items-center justify-center rounded border border-dashed border-slate-300 dark:border-slate-700 bg-slate-100/50 dark:bg-slate-100 dark:bg-slate-800/50 text-xs text-slate-500">
-                  {translate("Video pending...")}
-                </div>
-              )}
-
-              {singleJob.video_id ? (
-                <form className="mt-6 space-y-2" onSubmit={handleSingleRemixSubmit}>
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <h3 className="text-sm font-semibold text-zinc-600 dark:text-slate-300">{translate("Remix Single Video")}</h3>
-                    <span className="text-[11px] text-slate-500">
-                      {translate("Uses previous video ID:")} {singleJob.video_id}
-                    </span>
-                  </div>
-                  <textarea
-                    className="min-h-[80px] w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 focus:border-slate-500 focus:outline-none focus:ring-2 focus:ring-slate-800"
-                    placeholder={translate("Describe how you want to remix this clip...")}
-                    value={singleRemixPrompt}
-                    onChange={(event) => setSingleRemixPrompt(event.target.value)}
-                  />
-                  <div className="flex items-center justify-end">
-                    <button
-                      type="submit"
-                      disabled={singleRemixSubmitting}
-                      className="inline-flex items-center gap-2 rounded-md border border-slate-300 dark:border-slate-700 px-4 py-2 text-xs font-semibold text-slate-500 dark:text-slate-400 transition hover:border-slate-400 dark:border-slate-600 hover:text-slate-700 dark:text-slate-200 disabled:cursor-not-allowed disabled:opacity-60"
-                    >
-                      {singleRemixSubmitting ? (
-                        <ArrowPathIcon className="h-4 w-4 animate-spin" />
-                      ) : (
-                        <ArrowPathIcon className="h-4 w-4" />
-                      )}
-                      {translate("Remix Clip")}
-                    </button>
-                  </div>
-                </form>
-              ) : null}
-
-              {singleJob.versions?.length ? (
-                <div className="mt-8 space-y-3">
-                  <h3 className="text-sm font-semibold text-zinc-600 dark:text-slate-300">{translate("Versions")}</h3>
-                  <div className="space-y-3">
-                    {singleJob.versions.map((version) => {
-                      const versionVideoUrl = buildAssetUrl(apiBase, version.video_url);
-                      const isActive = version.version_id === singleJob.selected_version_id;
-                      return (
-                        <div
-                          key={version.version_id}
-                          className={`rounded border p-3 ${
-                            isActive ? "border-slate-400 dark:border-slate-600 bg-slate-100 dark:bg-slate-800" : "border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/30"
-                          }`}
-                        >
-                          <div className="flex items-start justify-between gap-3">
-                            <div>
-                              <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">{version.label}</p>
-                              <p className="text-xs text-slate-500">
-                                {version.source} • {formatTimeDistance(version.created_at)}
-                              </p>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => handleSelectSingleVersion(version.version_id)}
-                              disabled={isActive || singleSelectionSubmitting[version.version_id]}
-                              className={`rounded-md border px-3 py-1 text-xs font-semibold transition ${
-                                isActive
-                                  ? "border-emerald-200 dark:border-emerald-900/50 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-400"
-                                  : "border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 hover:border-slate-400 dark:border-slate-600 hover:text-slate-700 dark:text-slate-200 disabled:opacity-60"
-                              }`}
-                            >
-                              {isActive
-                                ? translate("Selected")
-                                : singleSelectionSubmitting[version.version_id]
-                                  ? translate("Selecting...")
-                                  : translate("Use this version")}
-                            </button>
-                          </div>
-                          {versionVideoUrl ? (
-                            <video
-                              key={`${version.version_id}-${versionVideoUrl}`}
-                              controls
-                              className="mt-2 max-h-48 w-full rounded-md border border-slate-200 dark:border-slate-800 bg-black/60"
-                              src={versionVideoUrl}
-                            >
-                              {translate("Version video unavailable.")}
-                            </video>
-                          ) : null}
-                          <p className="mt-2 text-[11px] text-slate-500">
-                            {translate("Azure video ID:")} {version.video_id ?? translate("Unavailable")}
-                          </p>
-                          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                            {translate("Prompt:")} <span className="font-mono text-[11px] text-slate-500">{version.prompt}</span>
-                          </p>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              ) : null}
-
-              {singleJob.messages?.length ? (
-                <details className="group mt-8">
-                  <summary className="flex cursor-pointer items-center gap-2 text-lg font-semibold text-slate-900 dark:text-slate-100 list-none">
-                    <ClockIcon className="h-5 w-5 text-slate-500 dark:text-slate-400" />
-                    {translate("Job Timeline")}
-                    <div className="ml-auto text-xs font-normal text-slate-500">
-                      <span className="group-open:hidden">Show</span>
-                      <span className="hidden group-open:inline">Hide</span>
-                    </div>
-                  </summary>
-                  <ol className="mt-4 space-y-2 max-h-60 overflow-y-auto pr-2">
-                    {singleJob.messages.map((message, index) => {
-                      const Icon = stageIcons[message.stage.toLowerCase()] ?? ArrowPathIcon;
-                      return (
-                        <li
-                          key={`${message.timestamp}-${index}`}
-                          className="relative flex gap-3 rounded border border-slate-200 dark:border-slate-800 bg-white/80 dark:bg-slate-900/50 p-2 shadow-inner shadow-black/20"
-                        >
-                          <div className="relative mt-0.5 flex h-7 w-7 items-center justify-center rounded-full border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800">
-                            <Icon className="h-4 w-4 text-zinc-600 dark:text-slate-400" />
-                          </div>
-                          <div>
-                            <p className="text-sm text-zinc-600 dark:text-slate-300">{message.text}</p>
-                            <p className="text-xs text-slate-500">
-                              {formatTimestamp(message.timestamp)} · {stageLabel(message.stage, language)}
-                            </p>
-                          </div>
-                        </li>
-                      );
-                    })}
-                  </ol>
-                </details>
-              ) : null}
-            </div>
-          )}
-
-          {activeTab === "insight" && insightJob && (
-            <div className="space-y-8">
-              <div className="flex flex-wrap items-start justify-between gap-4">
-                <div>
-                  <h2 className="flex items-center gap-2 text-lg font-semibold text-slate-900 dark:text-slate-100">
-                    <FilmIcon className="h-5 w-5 text-slate-500 dark:text-slate-400" />
-                    {translate("Video insight")}
-                  </h2>
-                  <p className="text-xs uppercase tracking-wide text-slate-500">
-                    {translate("Uploaded video")}: {insightJob.filename}
-                  </p>
-                  {insightJob.notes ? (
-                    <p className="text-xs text-slate-500 dark:text-slate-400">{insightJob.notes}</p>
-                  ) : null}
-                </div>
-                <span className={`text-xs font-semibold uppercase tracking-wide ${insightStatusToken.className}`}>
-                  {insightStatusToken.label}
-                </span>
-              </div>
-
-              <div className="mt-6 space-y-3">
-                <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-                  <span>{translate("Progress")}</span>
-                  <span>{insightProgressPercent}%</span>
-                </div>
-                <div className="h-2.5 overflow-hidden rounded-full border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800">
-                  <div
-                    className="h-full rounded-full bg-slate-500 dark:bg-slate-200 transition-[width] duration-500 ease-out"
-                    style={{ width: `${insightProgressPercent}%` }}
-                  />
-                </div>
-                {insightJob.error && (
-                  <div className="flex items-center gap-2 rounded-md border border-rose-200 dark:border-rose-900/50 bg-rose-50 dark:bg-rose-950/30 px-3 py-2 text-xs text-rose-400">
-                    <ExclamationTriangleIcon className="h-4 w-4" />
-                    {insightJob.error}
-                  </div>
-                )}
-              </div>
-
-              <dl className="mt-6 grid gap-4 text-sm text-slate-500 dark:text-slate-400 sm:grid-cols-3">
-                <div>
-                  <dt className="text-xs uppercase tracking-wide text-slate-500">{translate("Started")}</dt>
-                  <dd className="mt-1 text-zinc-600 dark:text-slate-300">{formatTimeDistance(insightJob.started_at)}</dd>
-                </div>
-                <div>
-                  <dt className="text-xs uppercase tracking-wide text-slate-500">{translate("Completed")}</dt>
-                  <dd className="mt-1 text-zinc-600 dark:text-slate-300">
-                    {insightJob.completed_at ? formatTimeDistance(insightJob.completed_at) : "—"}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-xs uppercase tracking-wide text-slate-500">{translate("Content type")}</dt>
-                  <dd className="mt-1 text-zinc-600 dark:text-slate-300">{insightJob.content_type ?? translate("Unavailable")}</dd>
-                </div>
-              </dl>
-
-              <div className="mt-8 space-y-3">
-                <h3 className="text-sm font-semibold text-zinc-600 dark:text-slate-300">
-                  {translate("Result files")}
-                </h3>
-                {insightVideoUrl ? (
-                  <>
-                    <video
-                      controls
-                      className="max-h-[320px] w-full rounded border border-slate-200 dark:border-slate-800 bg-black/60"
-                      src={insightVideoUrl}
-                    >
-                      {translate("Your browser does not support HTML5 video.")}
-                    </video>
-                    <a
-                      href={insightVideoUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-2 text-sm font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:text-slate-100"
-                    >
-                      <PlayCircleIcon className="h-4 w-4" />
-                      {translate("Open analyzed video")}
-                    </a>
-                  </>
-                ) : (
-                  <div className="flex h-32 items-center justify-center rounded border border-dashed border-slate-300 dark:border-slate-700 bg-slate-100/50 dark:bg-slate-800/30 text-xs text-slate-500">
-                    {translate("Video pending...")}
-                  </div>
-                )}
-                {insightResultUrl ? (
-                  <a
-                    href={insightResultUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-2 text-xs font-semibold text-slate-500 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100"
-                  >
-                    <DocumentTextIcon className="h-4 w-4" />
-                    {translate("Download JSON result")}
-                  </a>
-                ) : (
-                  <p className="text-xs text-slate-500">{translate("JSON result unavailable.")}</p>
-                )}
-              </div>
-
-              <div className="mt-8 flex flex-wrap items-center justify-between gap-3 rounded-md border border-slate-200 bg-white/60 px-4 py-3 text-sm dark:border-slate-800 dark:bg-slate-900/40">
-                <div>
-                  <p className="font-semibold text-slate-700 dark:text-slate-200">{translate("Export insights JSON")}</p>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    {translate("Download processed insight data as JSON.")}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={handleExportInsight}
-                  className="inline-flex items-center gap-2 rounded-md border border-slate-300 bg-slate-100/70 px-3 py-1.5 text-xs font-semibold text-zinc-600 transition hover:border-slate-400 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800/60 dark:text-slate-300 dark:hover:text-white"
-                >
-                  <ArrowDownTrayIcon className="h-4 w-4" />
-                  {translate("Export insights JSON")}
-                </button>
-              </div>
-
-              <div className="mt-8 space-y-3">
-                <h3 className="text-sm font-semibold text-zinc-600 dark:text-slate-300">
-                  {translate("Key frames")}
-                </h3>
-                {insightJob.key_frames?.length ? (
-                  <div className="overflow-x-auto">
-                    <table className="min-w-full divide-y divide-slate-200 dark:divide-slate-800 text-sm">
-                      <thead className="bg-slate-50 dark:bg-slate-800/50 text-[11px] uppercase tracking-wide text-slate-500">
-                        <tr>
-                          <th className="px-4 py-2 text-left">{translate("Timestamp")}</th>
-                          <th className="px-4 py-2 text-left">{translate("Summary")}</th>
-                          <th className="px-4 py-2 text-left">{translate("Confidence")}</th>
-                          <th className="px-4 py-2 text-left">{translate("Tags")}</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-200 dark:divide-slate-800 bg-white dark:bg-slate-900/40">
-                        {insightJob.key_frames.map((frame) => (
-                          <tr key={frame.frame_id ?? `${frame.timestamp}-${frame.description}`}>
-                            <td className="px-4 py-2 text-xs text-slate-500 dark:text-slate-400">{frame.timestamp ?? "—"}</td>
-                            <td className="px-4 py-2 text-xs text-slate-500 dark:text-slate-400">
-                              {frame.description ?? "—"}
-                            </td>
-                            <td className="px-4 py-2 text-xs text-slate-500 dark:text-slate-400">
-                              {frame.confidence != null ? `${Math.round(frame.confidence * 100)}%` : "—"}
-                            </td>
-                            <td className="px-4 py-2 text-xs text-slate-500 dark:text-slate-400">
-                              {frame.tags?.length ? frame.tags.join(", ") : "—"}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                ) : (
-                  <p className="text-xs text-slate-500">{translate("No insights yet.")}</p>
-                )}
-              </div>
-
-              <div className="mt-8 space-y-3">
-                <h3 className="text-sm font-semibold text-zinc-600 dark:text-slate-300">
-                  {translate("Video segments")}
-                </h3>
-                {insightJob.segments?.length ? (
-                  <div className="overflow-x-auto">
-                    <table className="min-w-full divide-y divide-slate-200 dark:divide-slate-800 text-sm">
-                      <thead className="bg-slate-50 dark:bg-slate-800/50 text-[11px] uppercase tracking-wide text-slate-500">
-                        <tr>
-                          <th className="px-4 py-2 text-left">{translate("Start")}</th>
-                          <th className="px-4 py-2 text-left">{translate("Start frame")}</th>
-                          <th className="px-4 py-2 text-left">{translate("End")}</th>
-                          <th className="px-4 py-2 text-left">{translate("End frame")}</th>
-                          <th className="px-4 py-2 text-left">{translate("Summary")}</th>
-                          <th className="px-4 py-2 text-left">{translate("Tags")}</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-200 dark:divide-slate-800 bg-white dark:bg-slate-900/40">
-                        {insightJob.segments.map((segment) => {
-                          const startFrameUrl = buildAssetUrl(apiBase, segment.start_frame_url);
-                          const endFrameUrl = buildAssetUrl(apiBase, segment.end_frame_url);
-                          return (
-                            <tr key={segment.segment_id ?? `${segment.start}-${segment.end}`}>
-                              <td className="px-4 py-2 text-xs text-slate-500 dark:text-slate-400">
-                                {formatSegmentTimestampDisplay(segment.start_seconds, segment.start)}
-                              </td>
-                              <td className="px-4 py-2">
-                                {startFrameUrl ? (
-                                  <a
-                                    href={startFrameUrl}
-                                    target="_blank"
-                                    rel="noreferrer"
-                                    className="inline-flex rounded border border-slate-200 dark:border-slate-700 shadow-sm"
-                                    title={translate("View full image")}
-                                  >
-                                    <Image
-                                      src={startFrameUrl}
-                                      alt={`${translate("Start frame")} ${segment.segment_id ?? ""}`}
-                                      width={120}
-                                      height={68}
-                                      className="h-16 w-24 object-cover"
-                                      unoptimized
-                                    />
-                                  </a>
-                                ) : (
-                                  <span className="text-xs text-slate-400">—</span>
-                                )}
-                              </td>
-                              <td className="px-4 py-2 text-xs text-slate-500 dark:text-slate-400">
-                                {formatSegmentTimestampDisplay(segment.end_seconds, segment.end)}
-                              </td>
-                              <td className="px-4 py-2">
-                                {endFrameUrl ? (
-                                  <a
-                                    href={endFrameUrl}
-                                    target="_blank"
-                                    rel="noreferrer"
-                                    className="inline-flex rounded border border-slate-200 dark:border-slate-700 shadow-sm"
-                                    title={translate("View full image")}
-                                  >
-                                    <Image
-                                      src={endFrameUrl}
-                                      alt={`${translate("End frame")} ${segment.segment_id ?? ""}`}
-                                      width={120}
-                                      height={68}
-                                      className="h-16 w-24 object-cover"
-                                      unoptimized
-                                    />
-                                  </a>
-                                ) : (
-                                  <span className="text-xs text-slate-400">—</span>
-                                )}
-                              </td>
-                              <td className="px-4 py-2 text-xs text-slate-500 dark:text-slate-400">
-                                {segment.summary ?? segment.label ?? "—"}
-                              </td>
-                              <td className="px-4 py-2 text-xs text-slate-500 dark:text-slate-400">
-                                {segment.tags?.length ? segment.tags.join(", ") : "—"}
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                ) : (
-                  <p className="text-xs text-slate-500">{translate("No insights yet.")}</p>
-                )}
-              </div>
-
-              {insightJob.messages?.length ? (
-                <details className="group mt-8">
-                  <summary className="flex cursor-pointer items-center gap-2 text-lg font-semibold text-slate-900 dark:text-slate-100 list-none">
-                    <ClockIcon className="h-5 w-5 text-slate-500 dark:text-slate-400" />
-                    {translate("Job Timeline")}
-                    <div className="ml-auto text-xs font-normal text-slate-500">
-                      <span className="group-open:hidden">Show</span>
-                      <span className="hidden group-open:inline">Hide</span>
-                    </div>
-                  </summary>
-                  <ol className="mt-4 space-y-2 max-h-60 overflow-y-auto pr-2">
-                    {insightJob.messages.map((message, index) => {
-                      const Icon = stageIcons[message.stage.toLowerCase()] ?? ArrowPathIcon;
-                      return (
-                        <li
-                          key={`${message.timestamp}-${index}`}
-                          className="relative flex gap-3 rounded border border-slate-200 dark:border-slate-800 bg-white/80 dark:bg-slate-900/50 p-2 shadow-inner shadow-black/20"
-                        >
-                          <div className="relative mt-0.5 flex h-7 w-7 items-center justify-center rounded-full border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800">
-                            <Icon className="h-4 w-4 text-zinc-600 dark:text-slate-400" />
-                          </div>
-                          <div>
-                            <p className="text-sm text-zinc-600 dark:text-slate-300">{message.text}</p>
-                            <p className="text-xs text-slate-500">
-                              {formatTimestamp(message.timestamp)} · {stageLabel(message.stage, language)}
-                            </p>
-                          </div>
-                        </li>
-                      );
-                    })}
-                  </ol>
-                </details>
-              ) : null}
-            </div>
-          )}
-
-          {activeTab === "reproduce" && reproduceJob && (
-            <div className="space-y-8">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div>
-                  <h3 className="text-lg font-semibold text-slate-900 dark:text-slate-100">{translate("Video reproduce")}</h3>
-                  <p className="text-xs uppercase tracking-wide text-slate-500">
-                    {translate("Uploaded video")}: {reproduceJob.filename}
-                  </p>
-                  {reproduceJob.notes ? (
-                    <p className="text-xs text-slate-500 dark:text-slate-400">{reproduceJob.notes}</p>
-                  ) : null}
-                </div>
-                <span className={`text-xs font-semibold uppercase tracking-wide ${reproduceStatusToken.className}`}>
-                  {reproduceStatusToken.label}
-                </span>
-              </div>
-
-              <div className="space-y-3">
-                <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-                  <span>{translate("Progress")}</span>
-                  <span>{reproduceProgressPercent}%</span>
-                </div>
-                <div className="h-2.5 overflow-hidden rounded-full border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800">
-                  <div
-                    className="h-full rounded-full bg-slate-500 dark:bg-slate-200 transition-[width] duration-500 ease-out"
-                    style={{ width: `${reproduceProgressPercent}%` }}
-                  />
-                </div>
-                {reproduceJob.error ? (
-                  <div className="flex items-center gap-2 rounded-md border border-rose-200 dark:border-rose-900/50 bg-rose-50 dark:bg-rose-950/30 px-3 py-2 text-xs text-rose-400">
-                    <ExclamationTriangleIcon className="h-4 w-4" />
-                    {reproduceJob.error}
-                  </div>
-                ) : null}
-              </div>
-
-              <dl className="grid gap-4 text-sm text-zinc-600 dark:text-slate-300 sm:grid-cols-4">
-                <div>
-                  <dt className="text-xs uppercase tracking-wide text-slate-500">{translate("Started")}</dt>
-                  <dd className="mt-1">{formatTimeDistance(reproduceJob.started_at)}</dd>
-                </div>
-                <div>
-                  <dt className="text-xs uppercase tracking-wide text-slate-500">{translate("Completed")}</dt>
-                  <dd className="mt-1">{reproduceJob.completed_at ? formatTimeDistance(reproduceJob.completed_at) : "—"}</dd>
-                </div>
-                <div>
-                  <dt className="text-xs uppercase tracking-wide text-slate-500">{translate("Resolution")}</dt>
-                  <dd className="mt-1">{reproduceJob.resolution}</dd>
-                </div>
-                <div>
-                  <dt className="text-xs uppercase tracking-wide text-slate-500">{translate("Image generator")}</dt>
-                  <dd className="mt-1">
-                    {translate(getImageGeneratorLabel(reproduceJob.image_generation_backend))}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-xs uppercase tracking-wide text-slate-500">{translate("Segmentation backend")}</dt>
-                  <dd className="mt-1">
-                    {translate(getSegmentationLabel(reproduceJob.segmentation_backend))}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-xs uppercase tracking-wide text-slate-500">{translate("Reference frames")}</dt>
-                  <dd className="mt-1">{translate(getReferenceModeLabel(reproduceJob.reference_mode))}</dd>
-                </div>
-                <div>
-                  <dt className="text-xs uppercase tracking-wide text-slate-500">{translate("Video model")}</dt>
-                  <dd className="mt-1">{getVideoProviderLabel(reproduceJob.video_provider ?? "kling")}</dd>
-                </div>
-                <div>
-                  <dt className="text-xs uppercase tracking-wide text-slate-500">{translate("Parallel renders")}</dt>
-                  <dd className="mt-1">{reproduceJob.thread_count}</dd>
-                </div>
-              </dl>
-
-              <div className="grid gap-4 lg:grid-cols-2">
-                <div>
-                  <h4 className="text-sm font-semibold text-zinc-600 dark:text-slate-300">{translate("Uploaded video")}</h4>
-                  {reproduceSourceVideoUrl ? (
-                    <video
-                      controls
-                      className="mt-2 max-h-64 w-full rounded border border-slate-200 dark:border-slate-800 bg-black/60"
-                      src={reproduceSourceVideoUrl}
-                    >
-                      {translate("Your browser does not support HTML5 video.")}
-                    </video>
-                  ) : (
-                    <p className="mt-2 text-xs text-slate-500">{translate("Video pending...")}</p>
-                  )}
-                </div>
-                <div>
-                  <h4 className="text-sm font-semibold text-zinc-600 dark:text-slate-300">{translate("Merged video")}</h4>
-                  {reproduceFinalVideoUrl ? (
-                    <video
-                      controls
-                      className="mt-2 max-h-64 w-full rounded border border-slate-200 dark:border-slate-800 bg-black/60"
-                      src={reproduceFinalVideoUrl}
-                    >
-                      {translate("Your browser does not support HTML5 video.")}
-                    </video>
-                  ) : (
-                    <p className="mt-2 text-xs text-slate-500">{translate("Video pending...")}</p>
-                  )}
-                </div>
-              </div>
-
-              <div className="space-y-4">
-                <h4 className="text-sm font-semibold text-zinc-600 dark:text-slate-300">{translate("Video segments")}</h4>
-                {reproduceJob.segments?.length ? (
-                  reproduceJob.segments.map((segment) => {
-                    const activeVersion =
-                      segment.versions.find((version) => version.version_id === segment.selected_version_id) ??
-                      segment.versions.at(-1);
-                    const originalSegmentUrl = buildAssetUrl(apiBase, segment.original_video_url);
-                    const klingSegmentUrl = buildAssetUrl(apiBase, activeVersion?.video_url);
-                    const startFrameUrl = buildAssetUrl(apiBase, segment.start_frame_url);
-                    const endFrameUrl = buildAssetUrl(apiBase, segment.end_frame_url);
-                    const stylizedStartFrameUrl = buildAssetUrl(apiBase, segment.stylized_start_frame_url);
-                    const stylizedEndFrameUrl = buildAssetUrl(apiBase, segment.stylized_end_frame_url);
-                    const stylizationDisabled = reproduceJob.image_generation_backend === "original";
-                    const useTailReference = reproduceJob.reference_mode !== "start_only";
-                    const framePreviews = stylizationDisabled
-                      ? [
-                          { key: "start", label: translate("Start frame"), url: startFrameUrl },
-                          ...(useTailReference
-                            ? [{ key: "end", label: translate("End frame"), url: endFrameUrl }]
-                            : []),
-                        ]
-                      : [
-                          { key: "start", label: translate("Start frame"), url: startFrameUrl },
-                          { key: "stylized-start", label: translate("Stylized start frame"), url: stylizedStartFrameUrl },
-                          ...(useTailReference
-                            ? [
-                                { key: "end", label: translate("End frame"), url: endFrameUrl },
-                                {
-                                  key: "stylized-end",
-                                  label: translate("Stylized end frame"),
-                                  url: stylizedEndFrameUrl,
-                                },
-                              ]
-                            : []),
-                        ];
-                    const promptValue = segmentPrompts[segment.order] ?? "";
-                    const isBusy = regeneratingSegment === segment.order;
-                    return (
-                      <div
-                        key={segment.order}
-                        className="rounded border border-slate-200 dark:border-slate-800 bg-white/80 dark:bg-slate-900/40 p-4 shadow-inner shadow-black/10"
-                      >
-                        <div className="flex flex-wrap items-start justify-between gap-3">
-                          <div>
-                            <h5 className="text-sm font-semibold text-slate-900 dark:text-slate-100">{segment.label}</h5>
-                            <p className="text-xs text-slate-500 dark:text-slate-400">
-                              {formatSeconds(segment.start_seconds)} - {formatSeconds(segment.end_seconds)} · {formatSeconds(segment.duration_seconds)}
-                            </p>
-                          </div>
-                          <span className="rounded-full border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 px-2 py-0.5 text-[11px] uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                            {translate("Segment")} {segment.order}
-                          </span>
-                        </div>
-                        <p className="mt-3 text-sm text-zinc-600 dark:text-slate-300">{segment.description}</p>
-                        {segment.tags?.length ? (
-                          <p className="text-xs text-slate-500 dark:text-slate-400">{segment.tags.join(", ")}</p>
-                        ) : null}
-                        <div className="mt-3 grid gap-3 md:grid-cols-2">
-                          <div>
-                            <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{translate("Original segment")}</p>
-                            {originalSegmentUrl ? (
-                              <video
-                                controls
-                                className="mt-1 max-h-48 w-full rounded border border-slate-200 dark:border-slate-800 bg-black/60"
-                                src={originalSegmentUrl}
-                              >
-                                {translate("Version video unavailable.")}
-                              </video>
-                            ) : (
-                              <p className="mt-1 text-xs text-slate-500">{translate("Video pending...")}</p>
-                            )}
-                          </div>
-                          <div>
-                            <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{translate("Reproduced clip")}</p>
-                            {klingSegmentUrl ? (
-                              <video
-                                controls
-                                className="mt-1 max-h-48 w-full rounded border border-slate-200 dark:border-slate-800 bg-black/60"
-                                src={klingSegmentUrl}
-                              >
-                                {translate("Version video unavailable.")}
-                              </video>
-                            ) : (
-                              <p className="mt-1 text-xs text-slate-500">{translate("Video pending...")}</p>
-                            )}
-                          </div>
-                        </div>
-                        <div className="mt-3 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-                          {framePreviews.map((frame) => (
-                            <div key={`${segment.order}-${frame.key}`}>
-                              <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{frame.label}</p>
-                              {frame.url ? (
-                                <Image
-                                  src={frame.url}
-                                  alt={`${segment.label} ${frame.label}`}
-                                  width={320}
-                                  height={180}
-                                  unoptimized
-                                  className="mt-1 h-28 w-full rounded object-cover"
-                                />
-                              ) : (
-                                <p className="mt-1 text-xs text-slate-500">{translate("Image pending...")}</p>
-                              )}
-                            </div>
-                          ))}
-                        </div>
-                        <div className="mt-4 space-y-2">
-                          <textarea
-                            className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 px-3 py-2 text-xs text-slate-900 dark:text-slate-100 focus:border-slate-500 focus:outline-none focus:ring-2 focus:ring-slate-800"
-                            value={promptValue}
-                            onChange={(event) => handleSegmentPromptChange(segment.order, event.target.value)}
-                          />
-                          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
-                            <span>
-                              {translate("Status")}: {translate(segment.status)}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => handleSegmentRegenerate(segment.order)}
-                              disabled={isBusy}
-                              className="inline-flex items-center gap-1 rounded-md border border-slate-300 dark:border-slate-700 px-3 py-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400 transition hover:border-slate-400 dark:border-slate-600 hover:text-slate-700 dark:text-slate-200 disabled:cursor-not-allowed disabled:opacity-60"
-                            >
-                              {isBusy ? <ArrowPathIcon className="h-3.5 w-3.5 animate-spin" /> : <ArrowPathIcon className="h-3.5 w-3.5" />}
-                              {translate("Regenerate segment")}
-                            </button>
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })
-                ) : (
-                  <p className="text-xs text-slate-500">{translate("No insights yet.")}</p>
-                )}
-              </div>
-
-              {reproduceJob.messages?.length ? (
-                <details className="group space-y-2">
-                  <summary className="flex cursor-pointer items-center gap-2 text-sm font-semibold text-zinc-600 dark:text-slate-300 list-none">
-                    {translate("Workflow Timeline")}
-                    <div className="ml-auto text-xs font-normal text-slate-500">
-                      <span className="group-open:hidden">Show</span>
-                      <span className="hidden group-open:inline">Hide</span>
-                    </div>
-                  </summary>
-                  <ol className="space-y-2 max-h-60 overflow-y-auto pr-2">
-                    {reproduceJob.messages.map((message, index) => {
-                      const Icon = stageIcons[message.stage.toLowerCase()] ?? ArrowPathIcon;
-                      return (
-                        <li
-                          key={`${message.timestamp}-${index}`}
-                          className="relative flex gap-3 rounded border border-slate-200 dark:border-slate-800 bg-white/80 dark:bg-slate-900/40 p-2 shadow-inner shadow-black/10"
-                        >
-                          <div className="relative mt-0.5 flex h-6 w-6 items-center justify-center rounded-full border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800">
-                            <Icon className="h-3.5 w-3.5 text-zinc-600 dark:text-slate-400" />
-                          </div>
-                          <div>
-                            <p className="text-xs text-zinc-600 dark:text-slate-300">{message.text}</p>
-                            <p className="text-[11px] text-slate-500">
-                              {formatTimestamp(message.timestamp)} · {stageLabel(message.stage, language)}
-                            </p>
-                          </div>
-                        </li>
-                      );
-                    })}
-                  </ol>
-                </details>
-              ) : null}
-            </div>
-          )}
-        </Modal>
-
         <Modal
           isOpen={Boolean(refinementReview)}
           onClose={handleRefinementDismiss}
@@ -4489,7 +4399,7 @@ export default function Home() {
       </div>
 
       <footer className="border-t border-slate-200 bg-slate-100/90 py-4 text-center text-xs text-slate-500 backdrop-blur-xl dark:border-slate-800 dark:bg-slate-900/90 dark:text-slate-400">
-        <p>Powered by Sora2 on Microsoft Azure, author Ming Gu from AI GBB team.</p>
+        <p>Director&apos;s Cut — Foundry Video Studio · by Ming Gu, AI GBB team</p>
       </footer>
     </div>
   );

@@ -100,6 +100,36 @@ export function ImageFrame({ src, alt, initialRatio, fit, sizeClass, className }
   );
 }
 
+interface VideoStillProps {
+  src: string;
+  initialRatio: number;
+  fit: Fit;
+  sizeClass: string;
+  className?: string;
+}
+
+/**
+ * One still from a clip, for thumbnails of scenes that have no image (jobs
+ * without AI first frames). Only metadata and the frame at 0.1 s are fetched.
+ */
+export function VideoStill({ src, initialRatio, fit, sizeClass, className }: VideoStillProps) {
+  const [ratio, updateRatio] = useMediaRatio(initialRatio);
+  return (
+    <MediaFrame ratio={ratio} fit={fit} sizeClass={sizeClass} className={className}>
+      <video
+        src={`${src}#t=0.1`}
+        preload="metadata"
+        muted
+        playsInline
+        tabIndex={-1}
+        aria-hidden="true"
+        onLoadedMetadata={(event) => updateRatio(event.currentTarget.videoWidth, event.currentTarget.videoHeight)}
+        className="pointer-events-none absolute inset-0 h-full w-full object-cover"
+      />
+    </MediaFrame>
+  );
+}
+
 export interface MaterialItem {
   key: string;
   label: string;
@@ -112,22 +142,23 @@ interface MaterialGroupProps {
   items: MaterialItem[];
   initialRatio: number;
   sizeClass: string;
+  /** Opens the clicked image (and its group) full size. */
+  onOpen: (items: MaterialItem[], index: number) => void;
 }
 
-/** One labelled group of source images; each opens full size in a new tab. */
-export function MaterialGroup({ title, items, initialRatio, sizeClass }: MaterialGroupProps) {
+/** One labelled group of source images; clicking one opens it full size. */
+export function MaterialGroup({ title, items, initialRatio, sizeClass, onOpen }: MaterialGroupProps) {
   return (
     <figure className="min-w-0">
       <figcaption className="mb-2 text-xs font-medium text-slate-600 dark:text-slate-300">{title}</figcaption>
       <div className="flex flex-wrap gap-2">
-        {items.map((item) => (
-          <a
+        {items.map((item, index) => (
+          <button
             key={item.key}
-            href={item.src}
-            target="_blank"
-            rel="noreferrer"
+            type="button"
+            onClick={() => onOpen(items, index)}
             title={item.label}
-            className="group block rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
+            className="group block cursor-zoom-in rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
           >
             <ImageFrame
               src={item.src}
@@ -137,7 +168,7 @@ export function MaterialGroup({ title, items, initialRatio, sizeClass }: Materia
               sizeClass={sizeClass}
               className="ring-1 ring-slate-200 transition group-hover:ring-slate-400 dark:ring-slate-700"
             />
-          </a>
+          </button>
         ))}
       </div>
     </figure>

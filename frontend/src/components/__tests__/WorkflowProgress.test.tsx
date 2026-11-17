@@ -60,4 +60,10 @@ describe("WorkflowProgress", () => {
 
     expect(screen.getByText("boom")).toBeInTheDocument();
   });
+
+  it("leaves the job status to the detail header", () => {
+    render(<WorkflowProgress language="en" job={{ ...baseJob, status: "running", stage: "rendering" }} />);
+
+    expect(screen.queryByText("Running")).toBeNull();
+  });
 });

@@ -85,24 +85,6 @@ function describeStage(
   }
 }
 
-const STATUS_BADGES = {
-  running: {
-    label: { en: 'Running', zh: '进行中' },
-    className: 'bg-blue-50 text-blue-700 ring-blue-600/20 dark:bg-blue-500/10 dark:text-blue-300 dark:ring-blue-400/30',
-    dot: 'bg-blue-600 motion-safe:animate-pulse dark:bg-blue-400',
-  },
-  completed: {
-    label: { en: 'Completed', zh: '已完成' },
-    className: 'bg-emerald-50 text-emerald-700 ring-emerald-600/20 dark:bg-emerald-500/10 dark:text-emerald-300 dark:ring-emerald-400/30',
-    dot: 'bg-emerald-600 dark:bg-emerald-400',
-  },
-  failed: {
-    label: { en: 'Failed', zh: '失败' },
-    className: 'bg-rose-50 text-rose-700 ring-rose-600/20 dark:bg-rose-500/10 dark:text-rose-300 dark:ring-rose-400/30',
-    dot: 'bg-rose-600 dark:bg-rose-400',
-  },
-} as const;
-
 export default function WorkflowProgress({ job, language }: WorkflowProgressProps) {
   const isFailed = job.status === 'failed';
   const isCompleted = !isFailed && (job.status === 'completed' || job.stage === 'completed');
@@ -111,7 +93,6 @@ export default function WorkflowProgress({ job, language }: WorkflowProgressProp
 
   const totalScenes = job.scenes.length;
   const completedScenes = job.scenes.filter((scene) => scene.versions.length > 0).length;
-  const badge = STATUS_BADGES[isFailed ? 'failed' : isCompleted ? 'completed' : 'running'];
 
   const title = isFailed
     ? language === 'zh'
@@ -126,17 +107,10 @@ export default function WorkflowProgress({ job, language }: WorkflowProgressProp
 
   return (
     <section className="w-full rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">{title}</h3>
-          <p className="mt-0.5 text-sm text-slate-500 dark:text-slate-400">{detail}</p>
-        </div>
-        <span
-          className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ring-1 ring-inset ${badge.className}`}
-        >
-          <span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${badge.dot}`} />
-          {badge.label[language]}
-        </span>
+      {/* The job's status is shown once, in the detail header; this card only tracks the stages. */}
+      <div className="min-w-0">
+        <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">{title}</h3>
+        <p className="mt-0.5 text-sm text-slate-500 dark:text-slate-400">{detail}</p>
       </div>
 
       <ol className="mt-5 grid grid-cols-6 gap-1.5" aria-label={language === 'zh' ? '工作流阶段' : 'Workflow stages'}>
