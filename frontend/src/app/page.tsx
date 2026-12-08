@@ -21,6 +21,7 @@ import { ThemeToggle } from "@/components/dashboard/ThemeToggle";
 import { JobList, JobListItem } from "@/components/dashboard/JobList";
 import { DetailHeader } from "@/components/dashboard/DetailHeader";
 import { JobProgress } from "@/components/dashboard/JobProgress";
+import { ReferenceVideo, ReferenceVideoPicker, totalSeconds } from "@/components/dashboard/ReferenceVideoPicker";
 import {
   ArrowDownTrayIcon,
   ArrowPathIcon,
@@ -42,6 +43,10 @@ import {
   DEFAULT_WORKFLOW_PROMPT_TEMPLATE,
   IMAGE_GENERATOR_OPTIONS,
   REFERENCE_FRAME_OPTIONS,
+  DEFAULT_REPRODUCE_VIDEO_PROVIDER,
+  REFERENCE_VIDEO_MAX_COUNT,
+  REFERENCE_VIDEO_MAX_TOTAL_SECONDS,
+  REFERENCE_VIDEO_PROVIDERS,
   REPRODUCE_VIDEO_PROVIDER_OPTIONS,
   SEGMENTATION_OPTIONS,
   SORA_DURATION_OPTIONS,
@@ -260,6 +265,10 @@ export default function Home() {
   const [singleResolution, setSingleResolution] = useState<(typeof resolutionOptions)[number]>(resolutionOptions[0]);
   const [singleDuration, setSingleDuration] = useState<DurationOption>(SORA_DURATION_OPTIONS[1]);
   const [singleReferenceFile, setSingleReferenceFile] = useState<File | null>(null);
+  // Reference videos for MiniMax H3 Max, uploaded (and checked) as soon as they are picked.
+  const [singleReferenceVideos, setSingleReferenceVideos] = useState<ReferenceVideo[]>([]);
+  const [referenceVideoUploads, setReferenceVideoUploads] = useState(0);
+  const [referenceVideoError, setReferenceVideoError] = useState<string | null>(null);
   const [singleReferencePreview, setSingleReferencePreview] = useState<string | null>(null);
   const [singleJobs, setSingleJobs] = useState<SingleVideoJob[]>([]);
   const [activeSingleJobId, setActiveSingleJobId] = useState<string | null>(null);
@@ -350,9 +359,7 @@ export default function Home() {
     useState<ReproduceSegmentationOption>(SEGMENTATION_OPTIONS[0].value);
   const [reproduceReferenceMode, setReproduceReferenceMode] =
     useState<ReferenceFrameMode>(REFERENCE_FRAME_OPTIONS[0].value);
-  const [reproduceVideoProvider, setReproduceVideoProvider] = useState<string>(
-    REPRODUCE_VIDEO_PROVIDER_OPTIONS[0],
-  );
+  const [reproduceVideoProvider, setReproduceVideoProvider] = useState<string>(DEFAULT_REPRODUCE_VIDEO_PROVIDER);
   const [reproduceError, setReproduceError] = useState<string | null>(null);
   const [reproduceFormError, setReproduceFormError] = useState<string | null>(null);
   const [isSubmittingReproduce, setIsSubmittingReproduce] = useState(false);
@@ -576,7 +583,7 @@ export default function Home() {
         if (!response.ok) {
           throw new Error(await response.text());
         }
-        const data: { active?: string; available?: string[] } = await response.json();
+        const data: { active?: string; available?: string[]; reproduce_active?: string } = await response.json();
         if (!disposed) {
           const normalizedAvailable = Array.isArray(data.available)
             ? data.available
@@ -590,6 +597,14 @@ export default function Home() {
           setAvailableVideoProviders(providerChoices);
           const normalizedActive = normalizeProvider(data.active);
           setActiveVideoProvider(normalizedActive ?? providerChoices[0] ?? null);
+          // The reproduce form starts on the backend's reproduce default.
+          const reproduceDefault = data.reproduce_active;
+          if (
+            reproduceDefault &&
+            (REPRODUCE_VIDEO_PROVIDER_OPTIONS as readonly string[]).includes(reproduceDefault)
+          ) {
+            setReproduceVideoProvider(reproduceDefault);
+          }
         }
       } catch (err) {
         console.error(err);
@@ -1425,11 +1440,68 @@ export default function Home() {
     }
   };
 
+  const singleSupportsReferenceVideos = REFERENCE_VIDEO_PROVIDERS.includes(singleProviderSelection);
+
+  const addReferenceVideos = async (files: File[]) => {
+    setReferenceVideoError(null);
+    const room = REFERENCE_VIDEO_MAX_COUNT - singleReferenceVideos.length - referenceVideoUploads;
+    if (files.length > room) {
+      setReferenceVideoError(
+        translate("You can add {count} more reference video(s).").replace("{count}", String(Math.max(0, room))),
+      );
+      files = files.slice(0, Math.max(0, room));
+    }
+    await Promise.all(
+      files.map(async (file) => {
+        setReferenceVideoUploads((count) => count + 1);
+        try {
+          const form = new FormData();
+          form.append("file", file);
+          const response = await apiFetch(`${apiBase}/api/reference-videos`, { method: "POST", body: form });
+          if (!response.ok) {
+            let detail = `${file.name}: ${translate("upload failed.")}`;
+            try {
+              const body = await response.json();
+              if (typeof body?.detail === "string") detail = body.detail;
+            } catch {
+              // keep the generic message
+            }
+            setReferenceVideoError(detail);
+            return;
+          }
+          const video: ReferenceVideo = await response.json();
+          setSingleReferenceVideos((current) => [...current, video]);
+        } catch (err) {
+          console.error(err);
+          setReferenceVideoError(`${file.name}: ${translate("upload failed.")}`);
+        } finally {
+          setReferenceVideoUploads((count) => count - 1);
+        }
+      }),
+    );
+  };
+
+  const removeReferenceVideo = (id: string) => {
+    setReferenceVideoError(null);
+    setSingleReferenceVideos((current) => current.filter((video) => video.id !== id));
+  };
+
   const submitSingleRequest = async (promptText: string, shouldRefine: boolean) => {
     const trimmedPrompt = promptText.trim();
     if (!trimmedPrompt) {
       setSingleError("Enter a prompt before requesting a video clip.");
       return false;
+    }
+
+    if (singleSupportsReferenceVideos) {
+      if (referenceVideoUploads > 0) {
+        setSingleError("Wait for the reference videos to finish uploading.");
+        return false;
+      }
+      if (totalSeconds(singleReferenceVideos) > REFERENCE_VIDEO_MAX_TOTAL_SECONDS + 0.05) {
+        setSingleError("Together the reference videos run over 15 s; remove one to continue.");
+        return false;
+      }
     }
 
     setIsSubmittingSingle(true);
@@ -1442,6 +1514,9 @@ export default function Home() {
         refineWithGpt5: shouldRefine,
       };
       payload.videoProvider = singleProviderSelection;
+      if (singleSupportsReferenceVideos && singleReferenceVideos.length) {
+        payload.referenceVideoIds = singleReferenceVideos.map((video) => video.id);
+      }
 
       if (singleReferenceFile) {
         payload.referenceImage = {
@@ -1460,6 +1535,8 @@ export default function Home() {
         throw new Error(await response.text());
       }
       const data: SingleVideoJob = await response.json();
+      setSingleReferenceVideos([]);
+      setReferenceVideoError(null);
       setSingleJob(data);
       setActiveSingleJobId(data.job_id);
       setPaneLayout("split"); // show the job just started
@@ -3121,6 +3198,26 @@ export default function Home() {
                     error={singleJob.error}
                     translate={translate}
                   />
+                  {singleJob.reference_video_urls?.length ? (
+                    <section>
+                      <h3 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">{translate("Reference videos")}</h3>
+                      <div className="mt-2 flex flex-wrap gap-3">
+                        {singleJob.reference_video_urls.map((url) => {
+                          const src = buildAssetUrl(apiBase, url);
+                          return src ? (
+                            <VideoFrame
+                              key={url}
+                              src={src}
+                              initialRatio={16 / 9}
+                              fit="height"
+                              sizeClass="h-28"
+                              fallbackText={translate("Your browser does not support HTML5 video.")}
+                            />
+                          ) : null;
+                        })}
+                      </div>
+                    </section>
+                  ) : null}
 
                   {singleVideoUrl ? (
                     <div className="mt-8 space-y-3">
@@ -4111,6 +4208,36 @@ export default function Home() {
                 </div>
               )}
             </div>
+
+            {singleSupportsReferenceVideos ? (
+              <ReferenceVideoPicker
+                videos={singleReferenceVideos}
+                uploading={referenceVideoUploads}
+                error={referenceVideoError}
+                maxCount={REFERENCE_VIDEO_MAX_COUNT}
+                maxTotalSeconds={REFERENCE_VIDEO_MAX_TOTAL_SECONDS}
+                onAdd={(files) => void addReferenceVideos(files)}
+                onRemove={removeReferenceVideo}
+                resolveUrl={(url) => buildAssetUrl(apiBase, url)}
+                translate={translate}
+              />
+            ) : (
+              <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-zinc-500">
+                {singleReferenceVideos.length
+                  ? translate("{count} reference video(s) won't be used with this model.").replace(
+                      "{count}",
+                      String(singleReferenceVideos.length),
+                    )
+                  : translate("Reference videos work with MiniMax H3 Max (Foundry).")}
+                <button
+                  type="button"
+                  onClick={() => setSingleVideoProvider(REFERENCE_VIDEO_PROVIDERS[0])}
+                  className="font-medium text-zinc-700 underline-offset-2 hover:underline dark:text-zinc-300"
+                >
+                  {translate("Use MiniMax H3 Max")}
+                </button>
+              </p>
+            )}
 
             <div className="flex flex-col-reverse gap-3 border-t border-slate-200 pt-5 sm:flex-row sm:items-center sm:justify-between dark:border-slate-800">
               <p className="text-xs text-slate-500 dark:text-slate-400">

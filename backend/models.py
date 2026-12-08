@@ -29,6 +29,8 @@ from .config import (
     SORA_BLOCK_RETRIES,
     TMP_DIR,
     allowed_durations_for_provider,
+    REFERENCE_VIDEO_MAX_COUNT,
+    REFERENCE_VIDEO_PROVIDERS,
 )
 from .prompts import ProductionSettings
 from .utils import utc_now
@@ -295,6 +297,8 @@ class SingleVideoJobState:
     messages: list[ProgressMessage] = field(default_factory=list)
     versions: list[SingleVideoVersionEntry] = field(default_factory=list)
     selected_version_id: Optional[str] = None
+    # Reference videos the clip was generated from (copied into the job folder).
+    reference_video_paths: list[str] = field(default_factory=list)
 
     def add_message(self, stage: str, text: str) -> None:
         self.messages.append(ProgressMessage(timestamp=utc_now(), stage=stage, text=text))
@@ -320,6 +324,7 @@ class SingleVideoJobConfig:
     job_dir: Path
     video_provider: str = DEFAULT_VIDEO_PROVIDER
     reference_image_paths: list[Path] = field(default_factory=list)
+    reference_video_paths: list[Path] = field(default_factory=list)
 
 
 @dataclass
@@ -544,6 +549,16 @@ class SingleVideoJobResponse(BaseModel):
     selected_version_id: Optional[str]
     versions: list[SingleVideoVersionModel] = Field(default_factory=list)
     messages: list[JobMessageModel]
+    reference_video_urls: list[str] = Field(default_factory=list)
+
+
+class ReferenceVideoUploadResponse(BaseModel):
+    """A stored reference video, ready to name in a single clip request."""
+
+    id: str
+    filename: str
+    duration_seconds: float
+    url: Optional[str]
 
 
 class VideoInsightKeyFrameModel(BaseModel):
@@ -765,6 +780,11 @@ class SingleVideoPayload(BaseModel):
         alias="refineWithGpt5",
         description="When true, uses GPT-6.1-sol to refine the prompt before submitting to Sora2.",
     )
+    reference_video_ids: list[str] = Field(
+        default_factory=list,
+        alias="referenceVideoIds",
+        description="Ids from POST /api/reference-videos; MiniMax H3 Max only, up to 3 clips, 15 s combined.",
+    )
 
     @model_validator(mode="after")
     def validate_duration(self) -> "SingleVideoPayload":
@@ -781,6 +801,11 @@ class SingleVideoPayload(BaseModel):
             raise ValueError(
                 f"{self.video_provider.upper()} supports at most one reference image per request."
             )
+        if self.reference_video_ids:
+            if self.video_provider not in REFERENCE_VIDEO_PROVIDERS:
+                raise ValueError("Reference videos need MiniMax H3 Max (Foundry).")
+            if len(self.reference_video_ids) > REFERENCE_VIDEO_MAX_COUNT:
+                raise ValueError(f"Use at most {REFERENCE_VIDEO_MAX_COUNT} reference videos.")
         return self
 
 

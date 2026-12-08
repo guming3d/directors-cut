@@ -62,6 +62,7 @@ def _single_video_state_to_record(job: SingleVideoJobState) -> dict[str, Any]:
         "job_id": job.job_id,
         "prompt": job.prompt,
         "video_provider": job.video_provider,
+        "reference_video_paths": list(job.reference_video_paths),
         "resolution": job.resolution,
         "duration": job.duration,
         "download_variant": job.download_variant,
@@ -85,6 +86,7 @@ def _single_video_state_from_record(payload: dict[str, Any]) -> SingleVideoJobSt
         job_id=payload.get("job_id", str(uuid.uuid4())),
         prompt=payload.get("prompt", ""),
         video_provider=payload.get("video_provider") or LEGACY_VIDEO_PROVIDER,
+        reference_video_paths=list(payload.get("reference_video_paths") or []),
         resolution=payload.get("resolution") or DEFAULT_SORA_RESOLUTION,
         duration=int(payload.get("duration", 8)),
         download_variant=payload.get("download_variant", "video"),
@@ -170,6 +172,7 @@ class SingleVideoJobStore:
         duration: int,
         download_variant: str,
         video_provider: str,
+        reference_video_paths: Optional[list[str]] = None,
     ) -> None:
         async with self._lock:
             state = SingleVideoJobState(
@@ -179,6 +182,7 @@ class SingleVideoJobStore:
                 duration=duration,
                 download_variant=download_variant,
                 video_provider=video_provider,
+                reference_video_paths=list(reference_video_paths or []),
             )
             state.add_message("queued", "Job queued.")
             self._jobs[job_id] = state
@@ -344,6 +348,9 @@ class SingleVideoJobStore:
             resolution=job.resolution,
             duration=job.duration,
             download_variant=job.download_variant,
+            reference_video_urls=[
+                url for url in (build_static_asset_url(path) for path in job.reference_video_paths) if url
+            ],
             started_at=job.started_at,
             completed_at=job.completed_at,
             error=job.error,

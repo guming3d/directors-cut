@@ -33,6 +33,7 @@ from .images import prepare_sequence_initial_image, resolve_scene_image_dir, sav
 from .kling import render_kling_clip
 from .jimeng import render_jimeng_clip
 from .fal import render_fal_clip, write_fal_logs
+from .reference_media import copy_into_job, resolve_reference_videos
 from .seedance import render_seedance_clip, write_seedance_logs
 from .models import (
     EncodedImagePayload,
@@ -199,6 +200,7 @@ def prepare_single_video_job(
     reference_image: EncodedImagePayload | None,
     reference_images: Optional[list[EncodedImagePayload]] = None,
     video_provider: str | None = None,
+    reference_video_ids: Optional[list[str]] = None,
 ) -> SingleVideoJobConfig:
     prompt = (prompt or "").strip()
     if not prompt:
@@ -231,6 +233,10 @@ def prepare_single_video_job(
         if idx == 0:
             reference_path = saved
 
+    # Checked before anything is rendered: model, count, and combined length.
+    reference_videos = resolve_reference_videos(reference_video_ids or [], provider)
+    reference_video_paths = copy_into_job(reference_videos, job_dir)
+
     video_path = job_dir / "sora_single.mp4"
 
     return SingleVideoJobConfig(
@@ -242,6 +248,7 @@ def prepare_single_video_job(
         download_variant=download_variant,
         video_path=video_path,
         reference_image_path=reference_path,
+        reference_video_paths=reference_video_paths,
         reference_image_paths=reference_paths,
         video_provider=provider,
         job_dir=job_dir,
@@ -536,6 +543,7 @@ async def _render_single_with_fal(
         resolution=config.resolution,
         output_path=config.video_path,
         primary_image_path=reference_path,
+        reference_video_paths=[str(path) for path in config.reference_video_paths] or None,
     )
     log_path, client_log_path = write_fal_logs(result, config.video_path, ".client.log")
     return log_path, client_log_path, result.request_id

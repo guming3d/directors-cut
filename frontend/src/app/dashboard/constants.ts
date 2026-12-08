@@ -89,6 +89,14 @@ export const REPRODUCE_VIDEO_PROVIDER_OPTIONS = [
   "fal-minimax-h3-max-turbo",
 ] as const;
 
+// Used until the backend reports its reproduce default (Kling V3 Pro on Foundry).
+export const DEFAULT_REPRODUCE_VIDEO_PROVIDER = "fal-kling-v3-pro";
+
+// Models that take reference videos (reference-to-video), and their limits; mirror backend/config.py.
+export const REFERENCE_VIDEO_PROVIDERS: readonly string[] = ["fal-minimax-h3-max"];
+export const REFERENCE_VIDEO_MAX_COUNT = 3;
+export const REFERENCE_VIDEO_MAX_TOTAL_SECONDS = 15;
+
 export const isFalProvider = (provider: string | null): provider is string =>
   provider !== null && Object.prototype.hasOwnProperty.call(FAL_DURATION_OPTIONS, provider);
 

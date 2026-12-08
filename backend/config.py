@@ -106,6 +106,8 @@ class FalModelSpec:
     family: str  # "kling", "ltx", or "minimax": selects the request shape
     # Request field for an optional end frame on image-to-video.
     end_image_field: str = "end_image_url"
+    # Route that accepts reference videos (MiniMax H3 Max only); None when unsupported.
+    reference_to_video_path: str | None = None
 
 
 def _durations_env(name: str, default: tuple[int, ...], accepted: tuple[int, ...]) -> tuple[int, ...]:
@@ -158,6 +160,7 @@ FAL_MODELS: dict[str, FalModelSpec] = {
         image_field="image_url",
         durations=_durations_env("FAL_MINIMAX_H3_MAX_DURATIONS", (4, 6, 8, 10), _MINIMAX_SECONDS),
         family="minimax",
+        reference_to_video_path="minimax/h3-max/reference-to-video",
     ),
     "fal-minimax-h3-max-turbo": FalModelSpec(
         label="MiniMax H3 Max Turbo (Foundry)",
@@ -171,6 +174,10 @@ FAL_MODELS: dict[str, FalModelSpec] = {
     ),
 }
 FAL_VIDEO_PROVIDERS = tuple(FAL_MODELS)
+# Models that take reference videos alongside the prompt.
+REFERENCE_VIDEO_PROVIDERS = tuple(
+    provider for provider, spec in FAL_MODELS.items() if spec.reference_to_video_path
+)
 
 
 # Video provider defaults
@@ -383,6 +390,17 @@ FAL_MAX_CONCURRENT_TASKS = _int_env("FAL_MAX_CONCURRENT_TASKS", 2, 1)
 FAL_CREATE_MAX_RETRIES = _int_env("FAL_CREATE_MAX_RETRIES", 5, 0)
 FAL_POLL_INTERVAL_SECONDS = max(2.0, _float_env("FAL_POLL_INTERVAL", "10"))
 FAL_POLL_TIMEOUT_SECONDS = max(60.0, _float_env("FAL_POLL_TIMEOUT", "1800"))
+
+# Reference videos for reference-to-video (MiniMax H3 Max). Limits from the
+# Foundry docs and the route's request validation (2026-12): at most 3 videos,
+# each 2-15 s, 15 s combined.
+REFERENCE_VIDEO_MAX_COUNT = 3
+REFERENCE_VIDEO_MIN_SECONDS = 2.0
+REFERENCE_VIDEO_MAX_SECONDS = 15.0
+REFERENCE_VIDEO_MAX_TOTAL_SECONDS = 15.0
+REFERENCE_VIDEO_MAX_UPLOAD_BYTES = _int_env("REFERENCE_VIDEO_MAX_UPLOAD_MB", 200, 1) * 1024 * 1024
+# Longest side after re-encoding; keeps the clips small enough to send inline.
+REFERENCE_VIDEO_MAX_SIDE = _int_env("REFERENCE_VIDEO_MAX_SIDE", 1280, 320)
 
 # Cloudflare R2 public bucket used to host Seedance reference images, since Ark
 # only accepts media by URL.
@@ -767,6 +785,13 @@ __all__ = [
     "SEEDANCE_RESOLUTION",
     "SEEDANCE_SUPPORTED_ASPECT_RATIOS",
     "SEEDANCE_WATERMARK",
+    "REFERENCE_VIDEO_MAX_COUNT",
+    "REFERENCE_VIDEO_MAX_SECONDS",
+    "REFERENCE_VIDEO_MAX_SIDE",
+    "REFERENCE_VIDEO_MAX_TOTAL_SECONDS",
+    "REFERENCE_VIDEO_MAX_UPLOAD_BYTES",
+    "REFERENCE_VIDEO_MIN_SECONDS",
+    "REFERENCE_VIDEO_PROVIDERS",
     "DEFAULT_REPRODUCE_VIDEO_PROVIDER",
     "FALLBACK_VIDEO_PROVIDER",
     "LEGACY_VIDEO_PROVIDER",

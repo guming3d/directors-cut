@@ -88,11 +88,13 @@ def build_fal_payload(
     image_url: str | None = None,
     end_image_url: str | None = None,
     generate_audio: bool | None = None,
+    reference_video_urls: list[str] | None = None,
 ) -> dict[str, Any]:
-    """Request body for the spec's text-to-video or image-to-video route.
+    """Request body for the spec's text-to-video, image-to-video, or reference-to-video route.
 
     ``end_image_url`` is only sent with a start image (image-to-video), and
     ``generate_audio`` defaults to FAL_GENERATE_AUDIO; MiniMax has no audio switch.
+    ``reference_video_urls`` (MiniMax H3 Max) selects the reference-to-video route.
     """
 
     audio = FAL_GENERATE_AUDIO if generate_audio is None else generate_audio
@@ -118,11 +120,19 @@ def build_fal_payload(
         payload["duration"] = int(duration_seconds)
         payload["resolution"] = "1080P" if _is_1080(resolution) else "768P"
         payload["prompt_expansion_mode"] = FAL_MINIMAX_PROMPT_EXPANSION
+        if reference_video_urls:
+            payload["reference_video_urls"] = list(reference_video_urls)
         if not image_url:
             payload["aspect_ratio"] = aspect_ratio
     else:  # pragma: no cover - specs are defined in config
         raise FalAPIError(f"Unsupported Fal model family {spec.family!r}.")
     return payload
+
+
+def video_data_uri(path: str | Path) -> str:
+    """Encode a (re-encoded, compact) reference video as an MP4 data URI."""
+
+    return "data:video/mp4;base64," + base64.b64encode(Path(path).read_bytes()).decode("ascii")
 
 
 def image_data_uri(path: str | Path) -> str:
@@ -275,13 +285,16 @@ async def _download_video(url: str, dest: Path) -> None:
         partial.unlink(missing_ok=True)
 
 
+def _omit_data_uri(value: Any) -> Any:
+    if isinstance(value, str) and value.startswith("data:"):
+        return f"<data URI omitted, {len(value)} chars>"
+    if isinstance(value, list):
+        return [_omit_data_uri(item) for item in value]
+    return value
+
+
 def _loggable_payload(payload: dict[str, Any], spec: FalModelSpec) -> dict[str, Any]:
-    logged = dict(payload)
-    for field in (spec.image_field, spec.end_image_field):
-        image = logged.get(field)
-        if isinstance(image, str) and image.startswith("data:"):
-            logged[field] = f"<data URI omitted, {len(image)} chars>"
-    return logged
+    return {key: _omit_data_uri(value) for key, value in payload.items()}
 
 
 async def render_fal_clip(
@@ -294,8 +307,11 @@ async def render_fal_clip(
     primary_image_path: str | None = None,
     tail_image_path: str | None = None,
     generate_audio: bool | None = None,
+    reference_video_paths: list[str] | None = None,
 ) -> FalRenderResult:
     spec = fal_model(provider)
+    if reference_video_paths and not spec.reference_to_video_path:
+        raise FalAPIError(f"{spec.label} does not take reference videos.")
     if duration_seconds not in spec.durations:
         allowed_text = ", ".join(str(value) for value in spec.durations)
         raise FalAPIError(f"{spec.label} supports durations of {allowed_text} seconds.")
@@ -306,6 +322,11 @@ async def render_fal_clip(
     end_image_url = (
         await asyncio.to_thread(image_data_uri, tail_image_path) if image_url and tail_image_path else None
     )
+    reference_video_urls = (
+        [await asyncio.to_thread(video_data_uri, path) for path in reference_video_paths]
+        if reference_video_paths
+        else None
+    )
     payload = build_fal_payload(
         spec,
         prompt_text=prompt_text,
@@ -314,8 +335,14 @@ async def render_fal_clip(
         image_url=image_url,
         end_image_url=end_image_url,
         generate_audio=generate_audio,
+        reference_video_urls=reference_video_urls,
     )
-    route = spec.image_to_video_path if image_url else spec.text_to_video_path
+    if reference_video_urls:
+        route = spec.reference_to_video_path
+    elif image_url:
+        route = spec.image_to_video_path
+    else:
+        route = spec.text_to_video_path
     submit_url = f"{base}/{route}"
     queue_url = f"{base}/{spec.queue_route}"
 

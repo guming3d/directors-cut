@@ -98,6 +98,7 @@ export type SingleVideoJob = {
   selected_version_id: string | null;
   versions: SingleVideoVersion[];
   messages: JobMessage[];
+  reference_video_urls?: string[];
 };
 
 export type VideoInsightKeyFrame = {

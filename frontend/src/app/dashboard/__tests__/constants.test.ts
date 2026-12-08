@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  DEFAULT_REPRODUCE_VIDEO_PROVIDER,
   REPRODUCE_VIDEO_PROVIDER_OPTIONS,
   VIDEO_PROVIDER_OPTIONS,
   getDurationOptions,
@@ -53,8 +54,8 @@ describe("Foundry Fal models", () => {
 });
 
 describe("REPRODUCE_VIDEO_PROVIDER_OPTIONS", () => {
-  it("keeps Kling as the default reproduce model", () => {
-    expect(REPRODUCE_VIDEO_PROVIDER_OPTIONS[0]).toBe("kling");
+  it("defaults reproduce to Kling V3 Pro on Foundry", () => {
+    expect(REPRODUCE_VIDEO_PROVIDER_OPTIONS).toContain(DEFAULT_REPRODUCE_VIDEO_PROVIDER);
   });
 
   it("offers every Fal model for reproduce", () => {

@@ -25,6 +25,7 @@ from .auth import (
     validate_auth_configuration,
 )
 from .config import (
+    REFERENCE_VIDEO_MAX_UPLOAD_BYTES,
     CONTENT_UNDERSTANDING_MAX_UPLOAD_BYTES,
     DEFAULT_IMAGE_GENERATOR,
     DEFAULT_REPRODUCE_REFERENCE_MODE,
@@ -47,7 +48,10 @@ from .config import (
     normalize_image_generator,
     normalize_video_provider,
 )
+from .reference_media import REFERENCE_VIDEO_DIR, ReferenceVideoError, store_reference_video
+from .utils import build_static_asset_url
 from .models import (
+    ReferenceVideoUploadResponse,
     JobStatusResponse,
     RefineSinglePayload,
     RefineWorkflowPayload,
@@ -199,7 +203,11 @@ def _normalize_insight_filename(filename: str | None) -> str:
     return safe
 
 
-async def _write_upload_to_file(upload: UploadFile, destination: Path) -> int:
+async def _write_upload_to_file(
+    upload: UploadFile,
+    destination: Path,
+    max_bytes: int = CONTENT_UNDERSTANDING_MAX_UPLOAD_BYTES,
+) -> int:
     destination.parent.mkdir(parents=True, exist_ok=True)
     total = 0
     try:
@@ -209,7 +217,7 @@ async def _write_upload_to_file(upload: UploadFile, destination: Path) -> int:
                 if not chunk:
                     break
                 total += len(chunk)
-                if total > CONTENT_UNDERSTANDING_MAX_UPLOAD_BYTES:
+                if total > max_bytes:
                     raise ValueError("Uploaded video exceeds configured size limit.")
                 buffer.write(chunk)
     finally:
@@ -518,6 +526,32 @@ async def download_workflow_assets(job_id: str):
     return FileResponse(zip_path, media_type="application/zip", filename=filename, background=background)
 
 
+@fastapi_app.post("/api/reference-videos", response_model=ReferenceVideoUploadResponse)
+async def upload_reference_video(video_file: UploadFile = File(..., alias="file")) -> ReferenceVideoUploadResponse:
+    """Stores one reference video (2-15 s) for a MiniMax H3 Max single clip and returns its id."""
+
+    if video_file.content_type and not video_file.content_type.startswith("video/"):
+        raise HTTPException(status_code=400, detail="Upload a video file (MP4, MOV, or WEBM).")
+    filename = _normalize_insight_filename(video_file.filename)
+    staging = REFERENCE_VIDEO_DIR / "incoming" / f"{uuid.uuid4().hex}{Path(filename).suffix or '.mp4'}"
+    try:
+        await _write_upload_to_file(video_file, staging, max_bytes=REFERENCE_VIDEO_MAX_UPLOAD_BYTES)
+    except ValueError as exc:
+        staging.unlink(missing_ok=True)
+        limit_mb = REFERENCE_VIDEO_MAX_UPLOAD_BYTES // (1024 * 1024)
+        raise HTTPException(status_code=413, detail=f"Reference videos can be at most {limit_mb} MB.") from exc
+    try:
+        video = await store_reference_video(staging, filename)
+    except ReferenceVideoError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return ReferenceVideoUploadResponse(
+        id=video.id,
+        filename=video.filename,
+        duration_seconds=round(video.duration_seconds, 2),
+        url=build_static_asset_url(str(video.path)),
+    )
+
+
 @fastapi_app.post("/api/single-videos", response_model=SingleVideoJobResponse)
 async def start_single_video(payload: SingleVideoPayload) -> SingleVideoJobResponse:
     job_id = uuid.uuid4().hex
@@ -558,6 +592,7 @@ async def start_single_video(payload: SingleVideoPayload) -> SingleVideoJobRespo
             payload.reference_image,
             payload.reference_images,
             payload.video_provider,
+            payload.reference_video_ids,
         )
     except ValueError as exc:
         await _remove_job_dir(SINGLE_VIDEO_JOBS_DIR / job_id)
@@ -570,6 +605,7 @@ async def start_single_video(payload: SingleVideoPayload) -> SingleVideoJobRespo
         config.duration,
         config.download_variant,
         config.video_provider,
+        [str(path) for path in config.reference_video_paths],
     )
     if payload.refine_with_gpt5:
         await SINGLE_VIDEO_STORE.add_message(
