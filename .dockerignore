@@ -11,3 +11,15 @@ frontend/.next
 Chapters/*.bak
 *.log
 .DS_Store
+
+# Not copied into the backend image (see Dockerfile.backend); kept out of the
+# build context so local and ACR builds upload only what the image uses.
+images_references
+Chapters/*
+!Chapters/*.txt
+test-results
+tests
+docs
+frontend
+*.pptx
+*.png

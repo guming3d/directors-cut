@@ -337,6 +337,9 @@ async def get_active_provider() -> dict[str, object]:
     return {
         "active": DEFAULT_VIDEO_PROVIDER,
         "available": list(SUPPORTED_VIDEO_PROVIDERS),
+        # Video reproduce supports a narrower set (start/end-frame models).
+        "reproduce_active": DEFAULT_REPRODUCE_VIDEO_PROVIDER,
+        "reproduce_available": list(SUPPORTED_REPRODUCE_VIDEO_PROVIDERS),
     }
 
 

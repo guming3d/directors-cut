@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { formatRelativeTime, formatTimeDistance, getStatusToken } from "@/app/dashboard/utils";
 import { Language } from "@/types/dashboard";
 import { STATUS_DOT } from "./StatusBadge";
+import { Checkbox } from "@/components/ui/Checkbox";
 
 /** One labelled fact about a job, e.g. { label: "Model", value: "Kling" }. */
 export type JobFact = { label: string; value: string };
@@ -65,14 +66,13 @@ function SelectBox({
   className?: string;
 }) {
   return (
-    <input
-      type="checkbox"
-      aria-label={`${translate("Select")} ${item.title}`}
-      checked={checked}
-      onChange={() => onSelect(item.id)}
-      onClick={(event) => event.stopPropagation()}
-      className={`h-4 w-4 flex-none cursor-pointer rounded accent-zinc-900 dark:accent-zinc-100 ${className}`}
-    />
+    <span className={className}>
+      <Checkbox
+        aria-label={`${translate("Select")} ${item.title}`}
+        checked={checked}
+        onChange={() => onSelect(item.id)}
+      />
+    </span>
   );
 }
 
@@ -95,9 +95,8 @@ function SelectAllBox({
     if (ref.current) ref.current.indeterminate = selectedCount > 0 && !allSelected;
   }, [selectedCount, allSelected]);
   return (
-    <input
+    <Checkbox
       ref={ref}
-      type="checkbox"
       aria-label={translate("Select all")}
       checked={allSelected}
       onChange={() =>
@@ -106,7 +105,6 @@ function SelectAllBox({
           if (allSelected || !selectedIds.has(item.id)) onSelect(item.id);
         })
       }
-      className="h-4 w-4 cursor-pointer rounded accent-zinc-900 dark:accent-zinc-100"
     />
   );
 }

@@ -175,8 +175,12 @@ FAL_VIDEO_PROVIDERS = tuple(FAL_MODELS)
 
 # Video provider defaults
 SUPPORTED_VIDEO_PROVIDERS = ("sora2", "kling", "jimeng", "seedance", *FAL_VIDEO_PROVIDERS)
-_provider_env = (os.getenv("VIDEO_PROVIDER") or "sora2").strip().lower()
-DEFAULT_VIDEO_PROVIDER = _provider_env if _provider_env in SUPPORTED_VIDEO_PROVIDERS else "sora2"
+# Kling V3 Pro on Microsoft Foundry unless VIDEO_PROVIDER says otherwise.
+FALLBACK_VIDEO_PROVIDER = "fal-kling-v3-pro"
+_provider_env = (os.getenv("VIDEO_PROVIDER") or FALLBACK_VIDEO_PROVIDER).strip().lower()
+DEFAULT_VIDEO_PROVIDER = _provider_env if _provider_env in SUPPORTED_VIDEO_PROVIDERS else FALLBACK_VIDEO_PROVIDER
+# Jobs stored before jobs recorded their provider were rendered with Sora 2.
+LEGACY_VIDEO_PROVIDER = "sora2"
 SORA_ALLOWED_DURATIONS = (4, 8, 12)
 KLING_ALLOWED_DURATIONS = (5, 10)
 JIMENG_ALLOWED_DURATIONS = (5, 10)
@@ -200,9 +204,11 @@ DEFAULT_IMAGE_GENERATOR = normalize_image_generator(os.getenv("REPRODUCE_IMAGE_G
 # Video reproduce renders each segment from its start (and optionally end)
 # frame, which native Kling and the Fal models support.
 SUPPORTED_REPRODUCE_VIDEO_PROVIDERS = ("kling", *FAL_VIDEO_PROVIDERS)
-_reproduce_provider_env = (os.getenv("REPRODUCE_VIDEO_PROVIDER") or "kling").strip().lower()
+_reproduce_provider_env = (os.getenv("REPRODUCE_VIDEO_PROVIDER") or FALLBACK_VIDEO_PROVIDER).strip().lower()
 DEFAULT_REPRODUCE_VIDEO_PROVIDER = (
-    _reproduce_provider_env if _reproduce_provider_env in SUPPORTED_REPRODUCE_VIDEO_PROVIDERS else "kling"
+    _reproduce_provider_env
+    if _reproduce_provider_env in SUPPORTED_REPRODUCE_VIDEO_PROVIDERS
+    else FALLBACK_VIDEO_PROVIDER
 )
 
 
@@ -762,6 +768,8 @@ __all__ = [
     "SEEDANCE_SUPPORTED_ASPECT_RATIOS",
     "SEEDANCE_WATERMARK",
     "DEFAULT_REPRODUCE_VIDEO_PROVIDER",
+    "FALLBACK_VIDEO_PROVIDER",
+    "LEGACY_VIDEO_PROVIDER",
     "SUPPORTED_REPRODUCE_VIDEO_PROVIDERS",
     "normalize_reproduce_video_provider",
     "FAL_CREATE_MAX_RETRIES",

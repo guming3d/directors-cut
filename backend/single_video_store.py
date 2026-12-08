@@ -10,7 +10,7 @@ from typing import Any, Optional
 
 from tinydb import Query, TinyDB
 
-from .config import DEFAULT_SORA_RESOLUTION, DEFAULT_VIDEO_PROVIDER, SINGLE_VIDEO_DB_PATH, logger
+from .config import DEFAULT_SORA_RESOLUTION, DEFAULT_VIDEO_PROVIDER, LEGACY_VIDEO_PROVIDER, SINGLE_VIDEO_DB_PATH, logger
 from .models import (
     JobMessageModel,
     SingleVideoJobResponse,
@@ -84,7 +84,7 @@ def _single_video_state_from_record(payload: dict[str, Any]) -> SingleVideoJobSt
     return SingleVideoJobState(
         job_id=payload.get("job_id", str(uuid.uuid4())),
         prompt=payload.get("prompt", ""),
-        video_provider=payload.get("video_provider") or DEFAULT_VIDEO_PROVIDER,
+        video_provider=payload.get("video_provider") or LEGACY_VIDEO_PROVIDER,
         resolution=payload.get("resolution") or DEFAULT_SORA_RESOLUTION,
         duration=int(payload.get("duration", 8)),
         download_variant=payload.get("download_variant", "video"),

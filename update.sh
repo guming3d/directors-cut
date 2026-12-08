@@ -3,15 +3,18 @@ set -euo pipefail
 
 usage() {
   cat <<'USAGE'
-Usage: ./update.sh [--component backend|frontend|all] [--image-tag TAG] [--force]
+Usage: ./update.sh [--component backend|frontend|all] [--image-tag TAG] [--force] [--acr-build]
 Rebuilds the requested images, pushes them to ACR, and updates the matching Azure Container Apps.
 Refuses to update the backend while cloud jobs are running unless --force is given.
+--acr-build builds the images in Azure Container Registry instead of with local Docker,
+which is much faster on a slow connection (only the build context is uploaded).
 USAGE
 }
 
 COMPONENT="all"
 IMAGE_TAG_OVERRIDE=""
 FORCE=0
+ACR_BUILD=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --component)
@@ -24,6 +27,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --force)
       FORCE=1
+      shift
+      ;;
+    --acr-build)
+      ACR_BUILD=1
       shift
       ;;
     -h|--help)
@@ -79,7 +86,9 @@ for var in "${required_vars[@]}"; do
 done
 
 command -v az >/dev/null || { echo "Azure CLI (az) is required." >&2; exit 1; }
-command -v docker >/dev/null || { echo "Docker CLI is required." >&2; exit 1; }
+if [[ "$ACR_BUILD" != "1" ]]; then
+  command -v docker >/dev/null || { echo "Docker CLI is required (or pass --acr-build)." >&2; exit 1; }
+fi
 
 az account set --subscription "$AZURE_SUBSCRIPTION_ID"
 az config set extension.use_dynamic_install=yes_without_prompt >/dev/null
@@ -99,7 +108,9 @@ if [[ "$COMPONENT" != "frontend" && "$FORCE" != "1" ]]; then
 fi
 
 REGISTRY_SERVER="${AZURE_CONTAINER_REGISTRY}.azurecr.io"
-az acr login --name "$AZURE_CONTAINER_REGISTRY" >/dev/null
+if [[ "$ACR_BUILD" != "1" ]]; then
+  az acr login --name "$AZURE_CONTAINER_REGISTRY" >/dev/null
+fi
 mirror_base_images
 REGISTRY_USERNAME=$(az acr credential show --name "$AZURE_CONTAINER_REGISTRY" --query username -o tsv)
 REGISTRY_PASSWORD=$(az acr credential show --name "$AZURE_CONTAINER_REGISTRY" --query passwords[0].value -o tsv)
@@ -107,6 +118,24 @@ REGISTRY_PASSWORD=$(az acr credential show --name "$AZURE_CONTAINER_REGISTRY" --
 IMAGE_TAG="${IMAGE_TAG_OVERRIDE:-$(git -C "$ROOT_DIR" rev-parse --short HEAD 2>/dev/null || date -u +%Y%m%d%H%M%S)}"
 BACKEND_IMAGE="${REGISTRY_SERVER}/${AZURE_CONTAINERAPPS_BACKEND}:${IMAGE_TAG}"
 FRONTEND_IMAGE="${REGISTRY_SERVER}/${AZURE_CONTAINERAPPS_FRONTEND}:${IMAGE_TAG}"
+
+# Build an image and push it to ACR: with local Docker, or as an ACR build task.
+# Usage: build_and_push_image IMAGE DOCKERFILE CONTEXT [--build-arg KEY=VALUE ...]
+build_and_push_image() {
+  local image="$1" dockerfile="$2" context="$3"
+  shift 3
+  if [[ "$ACR_BUILD" == "1" ]]; then
+    az acr build \
+      --registry "$AZURE_CONTAINER_REGISTRY" \
+      --image "${image#"${REGISTRY_SERVER}/"}" \
+      --file "$dockerfile" \
+      "$@" \
+      "$context"
+  else
+    DOCKER_BUILDKIT=1 docker build --file "$dockerfile" "$@" --tag "$image" "$context"
+    docker push "$image"
+  fi
+}
 
 update_backend() {
   if ! az containerapp show --name "$AZURE_CONTAINERAPPS_BACKEND" --resource-group "$AZURE_RESOURCE_GROUP" >/dev/null 2>&1; then
@@ -117,12 +146,8 @@ update_backend() {
     echo "AZURE_OPENAI_API_KEY must be present in .env to update the backend" >&2
     exit 1
   fi
-  DOCKER_BUILDKIT=1 docker build \
-    --file "$ROOT_DIR/Dockerfile.backend" \
-    --build-arg "BASE_IMAGE=$BACKEND_BASE_IMAGE" \
-    --tag "$BACKEND_IMAGE" \
-    "$ROOT_DIR"
-  docker push "$BACKEND_IMAGE"
+  build_and_push_image "$BACKEND_IMAGE" "$ROOT_DIR/Dockerfile.backend" "$ROOT_DIR" \
+    --build-arg "BASE_IMAGE=$BACKEND_BASE_IMAGE"
 
   BACKEND_SECRETS=("sora-openai-api-key=$AZURE_OPENAI_API_KEY")
   if [[ -n "${OPENAI_API_KEY:-}" ]]; then
@@ -367,13 +392,9 @@ update_frontend() {
   fi
   BACKEND_FQDN=$(az containerapp show --name "$AZURE_CONTAINERAPPS_BACKEND" --resource-group "$AZURE_RESOURCE_GROUP" --query properties.configuration.ingress.fqdn -o tsv)
   FRONTEND_API_BASE_URL="${FRONTEND_API_BASE_URL:-https://${BACKEND_FQDN}}"
-  DOCKER_BUILDKIT=1 docker build \
-    --file "$ROOT_DIR/frontend/Dockerfile" \
+  build_and_push_image "$FRONTEND_IMAGE" "$ROOT_DIR/frontend/Dockerfile" "$ROOT_DIR/frontend" \
     --build-arg "BASE_IMAGE=$FRONTEND_BASE_IMAGE" \
-    --build-arg "NEXT_PUBLIC_API_BASE_URL=$FRONTEND_API_BASE_URL" \
-    --tag "$FRONTEND_IMAGE" \
-    "$ROOT_DIR/frontend"
-  docker push "$FRONTEND_IMAGE"
+    --build-arg "NEXT_PUBLIC_API_BASE_URL=$FRONTEND_API_BASE_URL"
 
   az containerapp registry set \
     --name "$AZURE_CONTAINERAPPS_FRONTEND" \

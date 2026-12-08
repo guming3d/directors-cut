@@ -374,8 +374,9 @@ export default function Home() {
     const target = frames[index]?.url;
     setLightbox({ images, index: Math.max(0, images.findIndex((image) => image.src === target)) });
   };
-  // "split" shows the job list and the open job; "detail" hides the list; "list" closes the job.
-  const [paneLayout, setPaneLayout] = useState<"split" | "detail" | "list">("split");
+  // "list" (the default) shows only the jobs; opening one switches to "split", list
+  // and details side by side; "detail" hides the list.
+  const [paneLayout, setPaneLayout] = useState<"split" | "detail" | "list">("list");
   const [isCreateWorkflowModalOpen, setIsCreateWorkflowModalOpen] = useState(false);
   const [isCreateSingleVideoModalOpen, setIsCreateSingleVideoModalOpen] = useState(false);
   const [isCreateInsightModalOpen, setIsCreateInsightModalOpen] = useState(false);
@@ -1405,6 +1406,7 @@ export default function Home() {
       const data: JobStatus = await response.json();
       setJob(data);
       setActiveJobId(data.job_id);
+      setPaneLayout("split"); // show the job just started
       setJobs((prev) => {
         const others = prev.filter((item) => item.job_id !== data.job_id);
         return [data, ...others];
@@ -1460,6 +1462,7 @@ export default function Home() {
       const data: SingleVideoJob = await response.json();
       setSingleJob(data);
       setActiveSingleJobId(data.job_id);
+      setPaneLayout("split"); // show the job just started
       setSingleJobs((prev) => {
         const others = prev.filter((item) => item.job_id !== data.job_id);
         return [data, ...others];
@@ -1734,6 +1737,7 @@ export default function Home() {
       });
       setInsightJob(data);
       setActiveInsightJobId(data.job_id);
+      setPaneLayout("split"); // show the job just started
       setInsightFile(null);
       setInsightNotes("");
       setIsCreateInsightModalOpen(false);
@@ -1787,6 +1791,7 @@ export default function Home() {
       setReproduceJobs((prev) => [data, ...prev.filter((item) => item.job_id !== data.job_id)]);
       setReproduceJob(data);
       setActiveReproduceJobId(data.job_id);
+      setPaneLayout("split"); // show the job just started
       setReproduceFile(null);
       setReproduceNotes("");
       setSegmentPrompts({});
@@ -2339,6 +2344,7 @@ export default function Home() {
                   type="button"
                   onClick={() => {
                     setActiveTab(id);
+                    setPaneLayout("list");
                     scrollToWorkspaceTop();
                   }}
                   className={`rounded-md px-3 py-1.5 text-xs font-semibold transition ${

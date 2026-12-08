@@ -11,6 +11,7 @@ from typing import Any, Optional
 from tinydb import Query, TinyDB
 
 from .config import (
+    LEGACY_VIDEO_PROVIDER,
     DEFAULT_SORA_RESOLUTION,
     DEFAULT_VIDEO_PROVIDER,
     SORA_CLIP_DURATION_SECONDS,
@@ -150,7 +151,7 @@ def _workflow_state_from_record(payload: dict[str, Any]) -> WorkflowJobState:
         status=payload.get("status", "queued"),
         stage=payload.get("stage"),
         progress=float(payload.get("progress", 0.0)),
-        video_provider=payload.get("video_provider") or DEFAULT_VIDEO_PROVIDER,
+        video_provider=payload.get("video_provider") or LEGACY_VIDEO_PROVIDER,
         resolution=payload.get("resolution") or DEFAULT_SORA_RESOLUTION,
         script=payload.get("script") or "",
         script_path=payload.get("script_path"),
